@@ -1,1 +1,12 @@
 asset_path,type,source,license,author_or_tool,date_added,notes
+public/assets/sfx/gunshot.ogg,sfx,https://kenney.nl/assets/sci-fi-sounds,CC0-1.0,Kenney.nl,2026-12-23,explosionCrunch_000.ogg - non-vocal real SFX
+public/assets/sfx/sword_slash.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,knifeSlice.ogg - non-vocal real SFX
+public/assets/sfx/black_hole.ogg,sfx,https://kenney.nl/assets/sci-fi-sounds,CC0-1.0,Kenney.nl,2026-12-23,forceField_000.ogg - non-vocal real SFX
+public/assets/sfx/boot_on.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,metalLatch.ogg - non-vocal real SFX
+public/assets/sfx/boot_off.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,metalClick.ogg - non-vocal real SFX
+public/assets/sfx/heal_thorns.ogg,sfx,https://kenney.nl/assets/interface-sounds,CC0-1.0,Kenney.nl,2026-12-23,confirmation_002.ogg - non-vocal real SFX
+public/assets/sfx/mine_hit.ogg,sfx,https://kenney.nl/assets/impact-sounds,CC0-1.0,Kenney.nl,2026-12-23,impactMining_001.ogg - non-vocal real SFX
+public/assets/sfx/loot_pickup.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,handleCoins.ogg - non-vocal real SFX
+public/assets/sfx/zombie_hit.ogg,sfx,https://kenney.nl/assets/impact-sounds,CC0-1.0,Kenney.nl,2026-12-23,impactPunch_heavy_001.ogg - non-vocal real SFX
+public/assets/sfx/page_flip.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,bookFlip2.ogg - non-vocal real SFX
+public/assets/sfx/alert.ogg,sfx,https://kenney.nl/assets/impact-sounds,CC0-1.0,Kenney.nl,2026-12-23,impactBell_heavy_001.ogg - non-vocal real SFX
