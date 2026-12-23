@@ -14,7 +14,6 @@ import {
 import type {
   AbilityId,
   BuildingDef,
-  FloatingEvent,
   GameAction,
   GameState,
   IssueSummary,
@@ -91,10 +90,15 @@ function bootstrap(): void {
 
   let state: GameState = createInitialState('issue-zero-d1');
   let prevPhase: PhaseType = state.phase;
-  const seenEventIds = new Set<string>();
+  let lastSoundEventId = 0;
+  const seenSoundEventIds = new Set<number>();
+  const MAX_SEEN_SOUND_EVENTS = 256;
   const pendingActions: GameAction[] = [];
 
   const keys = new Set<string>();
+  let shiftHeld = false;
+  let ctrlHeld = false;
+  let crouchToggled = false;
   let mouseScreen: Vec2 = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
   let mouseDown = false;
   let interactQueued = false;
@@ -215,7 +219,9 @@ function bootstrap(): void {
     onRestart: () => {
       sfx.playPageFlip();
       coverModal.hide();
-      seenEventIds.clear();
+      lastSoundEventId = 0;
+      seenSoundEventIds.clear();
+      crouchToggled = false;
       pendingActions.length = 0;
       applyImmediate({ type: 'restart' });
     },
@@ -224,29 +230,25 @@ function bootstrap(): void {
   root.append(hud.element, invModal.element, coverModal.element);
   app.replaceChildren(root);
 
-  const handleEventSfx = (ev: FloatingEvent) => {
-    if (seenEventIds.has(ev.id)) return;
-    seenEventIds.add(ev.id);
+  const handleSoundEvents = (s: GameState) => {
+    const events = s.soundEvents;
+    if (!events || events.length === 0) return;
+    for (const ev of events) {
+      if (ev.id <= lastSoundEventId && seenSoundEventIds.has(ev.id)) continue;
+      if (seenSoundEventIds.has(ev.id)) continue;
+      if (ev.id > lastSoundEventId) lastSoundEventId = ev.id;
+      seenSoundEventIds.add(ev.id);
+      if (seenSoundEventIds.size > MAX_SEEN_SOUND_EVENTS) {
+        const oldest = seenSoundEventIds.values().next().value;
+        if (oldest !== undefined) seenSoundEventIds.delete(oldest);
+      }
 
-    const upper = ev.text.toUpperCase();
-    if (ev.kind === 'heal' || upper.includes('HEAL') || upper.includes('CURA')) {
-      sfx.playHealThorns();
-    } else if (ev.kind === 'loot' || ev.kind === 'levelup') {
-      sfx.playLootPickup();
-    } else if (ev.kind === 'black_hole_friendly_pull' || upper.includes('PULL')) {
-      sfx.playBlackHolePulse();
-      renderer.addShake(5);
-    } else if (upper.includes('CLANG') || upper.includes('MIN')) {
-      sfx.playMineHit();
-    } else if (upper.includes('SLASH')) {
-      sfx.playSwordSlash();
-    } else if (upper.includes('BOOM') || upper.includes('POW')) {
-      sfx.playGunshot();
-      renderer.addShake(4);
-    } else if (ev.kind === 'damage') {
-      sfx.playZombieHit();
-    } else if (ev.kind === 'transfer') {
-      sfx.playPageFlip();
+      sfx.playCue(ev.cue, ev.volume);
+      if (ev.cue === 'black_hole_cast') {
+        renderer.addShake(5);
+      } else if (ev.cue === 'weapon_m4a4') {
+        renderer.addShake(3);
+      }
     }
   };
 
@@ -293,33 +295,81 @@ function bootstrap(): void {
     if (e.button === 0) mouseDown = false;
   });
 
+  window.addEventListener('blur', () => {
+    keys.clear();
+    shiftHeld = false;
+    ctrlHeld = false;
+    mouseDown = false;
+  });
+
   window.addEventListener('keydown', (e) => {
     sfx.unlock();
     const k = e.key.toLowerCase();
+    const isPlaying = state.phase === 'day' || state.phase === 'night';
+
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.key === 'Shift') {
+      shiftHeld = true;
+    } else {
+      shiftHeld = e.shiftKey;
+    }
+    if (e.code === 'ControlLeft' || e.code === 'ControlRight' || e.key === 'Control') {
+      ctrlHeld = true;
+    } else {
+      ctrlHeld = e.ctrlKey;
+    }
 
     if (k === 'tab') {
       e.preventDefault();
       invModal.toggle('inventory', state);
       return;
     }
+    if (
+      k === 'arrowup' ||
+      k === 'arrowdown' ||
+      k === 'arrowleft' ||
+      k === 'arrowright'
+    ) {
+      e.preventDefault();
+    }
+    if (
+      isPlaying &&
+      !invModal.open &&
+      e.ctrlKey &&
+      (k === 'a' || k === 's' || k === 'd')
+    ) {
+      e.preventDefault();
+    }
     if (k === 'escape') {
       invModal.close();
       return;
     }
-    if (k === 'i') {
+    if (k === 'i' && !e.ctrlKey && !e.metaKey) {
       invModal.toggle('inventory', state);
       return;
     }
-    if (k === 'b') {
+    if (k === 'b' && !e.ctrlKey && !e.metaKey) {
       invModal.toggle('shop', state);
       return;
     }
-    if (k === 'm') {
+    if (k === 'm' && !e.ctrlKey && !e.metaKey) {
       sfx.setMuted(!sfx.isMuted());
       return;
     }
-    if (k === 'n' || k === 'e' || k === '1' || k === '2' || k === '3' || k === '4') {
-      if (invModal.open || (state.phase !== 'day' && state.phase !== 'night')) return;
+    if (k === 'c' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (invModal.open || !isPlaying) return;
+      crouchToggled = !crouchToggled;
+      return;
+    }
+    if (
+      k === 'n' ||
+      k === 'e' ||
+      k === '1' ||
+      k === '2' ||
+      k === '3' ||
+      k === '4' ||
+      e.code === 'Digit4'
+    ) {
+      if (invModal.open || !isPlaying) return;
     }
     if (k === 'n' && state.phase === 'day') {
       state.lastDirectorPlan = evaluateDirectorPlan(state);
@@ -342,8 +392,8 @@ function bootstrap(): void {
       triggerAbility('druid_heal_thorns');
       return;
     }
-    if (k === '4') {
-      triggerAbility(e.shiftKey ? 'deploy_extractor' : 'deploy_turret');
+    if (k === '4' || e.code === 'Digit4') {
+      triggerAbility(e.shiftKey || shiftHeld ? 'deploy_extractor' : 'deploy_turret');
       return;
     }
 
@@ -352,6 +402,8 @@ function bootstrap(): void {
 
   window.addEventListener('keyup', (e) => {
     keys.delete(e.key.toLowerCase());
+    shiftHeld = e.shiftKey;
+    ctrlHeld = e.ctrlKey;
   });
 
   // ===== Main Loop =====
@@ -395,6 +447,9 @@ function bootstrap(): void {
         ? evaluateDirectorPlan(state)
         : undefined;
 
+    const crouchActive = isPlaying && !modalBlocking && (ctrlHeld || crouchToggled);
+    const stealthActive = isPlaying && !modalBlocking && shiftHeld && !crouchActive;
+
     state = stepSimulation(
       state,
       {
@@ -402,6 +457,8 @@ function bootstrap(): void {
         aimWorld,
         primaryAttack: isPlaying && !modalBlocking && mouseDown,
         interact: isPlaying && !modalBlocking && interactQueued,
+        stealth: stealthActive,
+        crouch: crouchActive,
         actions: actionsToSend,
       },
       dt,
@@ -409,9 +466,7 @@ function bootstrap(): void {
     );
     interactQueued = false;
 
-    for (const ev of state.events) {
-      handleEventSfx(ev);
-    }
+    handleSoundEvents(state);
 
     if (state.phase !== prevPhase) {
       if (

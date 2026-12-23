@@ -43,6 +43,7 @@ export class HudView {
   private playerHpFill: HTMLDivElement;
   private playerHpText: HTMLSpanElement;
   private weaponText: HTMLSpanElement;
+  private stancePill: HTMLSpanElement;
   private skillButtons = new Map<
     AbilityId,
     {
@@ -151,7 +152,14 @@ export class HudView {
     this.weaponText.style.fontSize = '12px';
     this.weaponText.style.fontWeight = '800';
 
-    playerCard.append(hpRow, pBar, this.weaponText);
+    const metaRow = document.createElement('div');
+    metaRow.className = 'iz-player-meta';
+    this.stancePill = document.createElement('span');
+    this.stancePill.className = 'iz-stance-pill iz-stance-pill--normal';
+    this.stancePill.textContent = 'ANDANDO';
+    metaRow.append(this.weaponText, this.stancePill);
+
+    playerCard.append(hpRow, pBar, metaRow);
 
     const skillsWrap = document.createElement('div');
     skillsWrap.className = 'iz-skills';
@@ -201,7 +209,7 @@ export class HudView {
     const legend = document.createElement('div');
     legend.className = 'iz-legend';
     legend.textContent =
-      'WASD Mover • Click Atacar • E Coletar/Minerar • 1-4 Skills (Shift+4 Extrator) • I Itens/Troca • B Loja';
+      'WASD Mover • Shift Stealth • Ctrl/C Agachar • Click Atacar • E Coletar/Minerar • 1-4 Skills (Shift+4 Extrator) • I Itens/Troca • B Loja';
 
     bottomWrap.append(bottomBar, legend);
 
@@ -252,6 +260,17 @@ export class HudView {
       this.weaponText.textContent = weapon
         ? `Arma: ${weapon.name} (Maestria ${Math.floor(mastery)})`
         : 'Arma: Mãos nuas';
+
+      if (player.stance === 'stealth') {
+        this.stancePill.textContent = 'STEALTH (SHIFT)';
+        this.stancePill.className = 'iz-stance-pill iz-stance-pill--stealth';
+      } else if (player.stance === 'crouch') {
+        this.stancePill.textContent = 'AGACHADO (CTRL/C)';
+        this.stancePill.className = 'iz-stance-pill iz-stance-pill--crouch';
+      } else {
+        this.stancePill.textContent = 'ANDANDO';
+        this.stancePill.className = 'iz-stance-pill iz-stance-pill--normal';
+      }
 
       for (const slot of ABILITY_SLOTS) {
         const ref = this.skillButtons.get(slot.id);

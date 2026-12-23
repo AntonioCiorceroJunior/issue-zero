@@ -254,6 +254,40 @@ body,
   font-weight: 800;
 }
 
+.iz-player-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.iz-stance-pill {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.iz-stance-pill--normal {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.iz-stance-pill--stealth {
+  background: #caf0f8;
+  color: #023047;
+}
+
+.iz-stance-pill--crouch {
+  background: #ffe08a;
+  color: #3a2600;
+}
+
 .iz-skills {
   display: flex;
   flex-wrap: wrap;
