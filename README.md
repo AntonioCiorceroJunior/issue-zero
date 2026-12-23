@@ -29,6 +29,8 @@ npm run build
 | Tecla / Ação | Função |
 | --- | --- |
 | `WASD` / Setas | Mover |
+| `Shift` | Modo stealth silencioso (reduz `noiseRadius`, passos silenciados) |
+| `Ctrl` (segurar) / `C` (alternar) | Agachar (`0.50×` velocidade, `noiseRadius` reduzido, bônus de precisão `1.15×` na `M4A4`) |
 | Mouse + Clique esquerdo | Mirar / atacar |
 | `E` | Coletar loot / minerar |
 | `1` | Buraco Negro |
@@ -45,16 +47,17 @@ npm run build
 - `src/engine/` — Loop de simulação, física, combate, sinergias, loot, economia e progressão do Degrau 1.
 - `src/ai/` — Diretor de Apocalipse (tático local/determinístico) e Editor-Chefe de HQ (com fallback offline determinístico, 100% sem voz/TTS).
 - `src/render/` — Renderização isométrica 2.5D com estética HQ.
-- `src/audio/` — SFX sintéticos não-vocais com controle de mudo (`M`).
+- `src/audio/` — **24 SFX reais CC0 1.0 não-vocais** (Kenney.nl) registrados em `docs/ASSET_MANIFEST.csv`, cobrindo armas distintas, passos por superfície (`rua`, `grama`, `piso`), postura (`crouch_toggle`), magia/poderes (`black_hole_cast`, `boot_on`/`boot_off`, `magic_cloak_equip`, `magic_heal_thorns`, `book_study`), máquinas (`machine_on`, `machine_off`, `turret_shot`), foley não-vocal de zumbis (`zombie_hit`, `zombie_death`, `zombie_spit`, `zombie_attack`), mineração, loot, alerta e virar página, com controle de mudo (`M`).
 - `src/ui/` — HUD, inventário/troca com o Parceiro de Campo, loja de upgrades e Capa de HQ dinâmica.
 - `tests/` — Suíte de testes automatizados em Vitest.
 
 ### Validação
 
 - `npm run typecheck` — OK
-- `npm test` — `21/21` testes Vitest passando
-- `npm run check:assets` — OK
-- `npm run build` (`vite build`) — OK (`dist/assets/index-B-3S2o5m.js`, `110.77 kB`)
+- `npm test` — `32/32` testes Vitest passando
+- `npm run check:assets` — OK (`24` registered asset(s))
+- `npm run build` (`vite build`) — OK (`24` `.ogg` em `dist/assets/sfx/`)
+- Chrome headless E2E — OK (`0` erros, `24/24` HTTP 200 nos SFX, `Shift` → `STEALTH (SHIFT)`, `C`/`Ctrl` → `AGACHADO (CTRL/C)`)
 
 ## Empresa de Agentes & Governança
 
