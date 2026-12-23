@@ -1,7 +1,7 @@
 import type { Vec2 } from '../engine/types';
 
 /** Default isometric projection scale for 2:1 diamond tiles. */
-export const ISO_DEFAULT_ZOOM = 0.85;
+export const ISO_DEFAULT_ZOOM = 1.0;
 
 /**
  * Projects a world-space 2D coordinate onto screen pixels using a 2:1

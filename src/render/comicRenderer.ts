@@ -1,5 +1,3 @@
-import rough from 'roughjs';
-import type { RoughCanvas } from 'roughjs/bin/canvas';
 import {
   ORE_COLORS,
   type BlackHoleField,
@@ -14,8 +12,44 @@ import {
   type WorldLoot,
   type ZombieState,
 } from '../engine/types';
+import {
+  drawBloodDecal,
+  drawDetailedSurvivor,
+  drawDetailedZombie,
+} from './characters';
 import { ISO_DEFAULT_ZOOM, isoDepth, tileDiamond, worldToScreen } from './iso';
+import {
+  AtmosphericLighting,
+  type ExtraLight,
+  type MuzzleFlashLight,
+} from './lighting';
 import { drawOnomatopoeias } from './onomatopoeia';
+import {
+  drawBaseProps,
+  drawBushProp,
+  drawCarProp,
+  drawFenceProp,
+  drawFurnitureProp,
+  drawLampPost,
+  drawTreeProp,
+  generateWorldProps,
+  type WorldProps,
+} from './props';
+import {
+  BASE_FALLBACK_COLOR,
+  FLOOR_FALLBACK_COLORS,
+  GRASS_FALLBACK_COLORS,
+  ASPHALT_FALLBACK_COLOR,
+  SIDEWALK_FALLBACK_COLOR,
+  createWorldTextures,
+  drawAsphaltRoadStripe,
+  fillIsoDiamondTextured,
+  fillIsoWallFaceTextured,
+  getFloorStyleForBuilding,
+  getWallPaletteForBuilding,
+  type WallPalette,
+  type WorldTextures,
+} from './textures';
 
 export interface RenderOptions {
   aimWorld?: Vec2;
@@ -28,24 +62,41 @@ interface DrawableItem {
   draw: () => void;
 }
 
-const TILE_FILL: Record<string, string> = {
-  grass: '#a8c66c',
-  grassAlt: '#9ebd61',
-  street: '#5f6368',
-  floor: '#e7d7b8',
-  wall: '#4a4138',
-  door: '#a06a3b',
-  base: '#3a506b',
-  ore: '#8a8275',
-};
+interface BloodDecal {
+  pos: Vec2;
+  seed: string;
+  scale: number;
+  alpha: number;
+}
 
-function hashString(str: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return Math.abs(h) | 1;
+interface ActiveMuzzleFlash {
+  pos: Vec2;
+  color: string;
+  ttl: number;
+  maxTtl: number;
+  radius: number;
+}
+
+interface WallTileInfo {
+  building: BuildingDef | null;
+  isFrontWall: boolean;
+  hasWindow: boolean;
+  isOuterNorth: boolean;
+  isOuterWest: boolean;
+  isOuterSouth: boolean;
+  isOuterEast: boolean;
+}
+
+const MAX_BLOOD_DECALS = 60;
+const WALL_HEIGHT_FULL = 52;
+const WALL_HEIGHT_CUTAWAY = 12;
+const DOOR_HEIGHT_FULL = 42;
+const ROOF_EAVE_OVERHANG = 6;
+
+function hashInt(x: number, y: number, salt = 0): number {
+  let h = (x * 374761393 + y * 668265263 + salt * 1442695041) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) >>> 0;
 }
 
 function defaultInsideBuilding(pos: Vec2, b: BuildingDef, tileSize: number): boolean {
@@ -56,12 +107,40 @@ function defaultInsideBuilding(pos: Vec2, b: BuildingDef, tileSize: number): boo
   return pos.x >= x0 && pos.x <= x1 && pos.y >= y0 && pos.y <= y1;
 }
 
-function drawPolygon(
+function findBuildingAtTile(
+  tx: number,
+  ty: number,
+  buildings: BuildingDef[],
+): BuildingDef | null {
+  for (const b of buildings) {
+    if (
+      tx >= b.bounds.x &&
+      tx < b.bounds.x + b.bounds.w &&
+      ty >= b.bounds.y &&
+      ty < b.bounds.y + b.bounds.h
+    ) {
+      return b;
+    }
+  }
+  return null;
+}
+
+function darkenHex(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const n = parseInt(clean, 16);
+  const r = Math.max(0, Math.min(255, Math.round(((n >> 16) & 255) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((n & 255) * factor)));
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
+function drawQuad(
   ctx: CanvasRenderingContext2D,
   pts: Vec2[],
   fill?: string,
   stroke?: string,
-  lineWidth = 1.5,
+  lineWidth = 1,
 ): void {
   if (pts.length === 0) return;
   ctx.beginPath();
@@ -84,11 +163,17 @@ function drawPolygon(
 export class ComicRenderer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private rc: RoughCanvas;
-  private halftonePattern: CanvasPattern | null = null;
+  private textures: WorldTextures;
+  private lighting: AtmosphericLighting;
+  private props: WorldProps | null = null;
+  private cachedEdition = -1;
+  private roofAlpha = new Map<string, number>();
+  private bloodDecals: BloodDecal[] = [];
+  private prevZombies = new Map<string, { pos: Vec2; hp: number }>();
+  private prevProjectileIds = new Set<string>();
+  private muzzleFlashes: ActiveMuzzleFlash[] = [];
   private camera: Vec2 = { x: 0, y: 0 };
   private cameraInit = false;
-  private roofAlpha = new Map<string, number>();
   private shakeIntensity = 0;
   private lastShakeTick = -1;
   private zoom = ISO_DEFAULT_ZOOM;
@@ -102,8 +187,8 @@ export class ComicRenderer {
       throw new Error('Could not acquire 2D canvas context');
     }
     this.ctx = ctx;
-    this.rc = rough.canvas(canvas);
-    this.halftonePattern = this.buildHalftonePattern();
+    this.textures = createWorldTextures(ctx);
+    this.lighting = new AtmosphericLighting();
     this.resize();
   }
 
@@ -129,26 +214,126 @@ export class ComicRenderer {
     this.shakeIntensity = Math.min(18, Math.max(this.shakeIntensity, amount));
   }
 
-  private buildHalftonePattern(): CanvasPattern | null {
-    if (typeof document === 'undefined') return null;
-    const off = document.createElement('canvas');
-    off.width = 14;
-    off.height = 14;
-    const octx = off.getContext('2d');
-    if (!octx) return null;
-    octx.fillStyle = 'rgba(17, 17, 17, 0.065)';
-    octx.beginPath();
-    octx.arc(3.5, 3.5, 1.3, 0, Math.PI * 2);
-    octx.arc(10.5, 10.5, 1.3, 0, Math.PI * 2);
-    octx.fill();
-    return this.ctx.createPattern(off, 'repeat');
+  private ensureWorldCache(state: GameState): WorldProps {
+    if (!this.props || this.cachedEdition !== state.editionNumber) {
+      this.props = generateWorldProps(state.map);
+      this.cachedEdition = state.editionNumber;
+      this.bloodDecals = [];
+      this.prevZombies.clear();
+      this.prevProjectileIds.clear();
+      this.muzzleFlashes = [];
+      this.roofAlpha.clear();
+    }
+    return this.props;
+  }
+
+  private updateCombatEffects(state: GameState, dt: number): void {
+    // 1. Track zombie deaths and damage for persistent blood decals
+    const aliveIds = new Set<string>();
+    for (const z of state.zombies) {
+      aliveIds.add(z.id);
+      const prev = this.prevZombies.get(z.id);
+      if (prev && z.hp < prev.hp && this.bloodDecals.length < MAX_BLOOD_DECALS) {
+        if (hashInt(Math.round(z.pos.x), Math.round(z.pos.y), state.tick) % 3 === 0) {
+          this.pushBloodDecal(z.pos, `hit_${z.id}_${state.tick}`, 0.62, 0.58);
+        }
+      }
+      this.prevZombies.set(z.id, { pos: { x: z.pos.x, y: z.pos.y }, hp: z.hp });
+    }
+    for (const [id, prev] of this.prevZombies.entries()) {
+      if (!aliveIds.has(id)) {
+        this.pushBloodDecal(prev.pos, `kill_${id}`, 0.95 + (hashInt(Math.round(prev.pos.x), Math.round(prev.pos.y)) % 35) / 100, 0.82);
+        this.prevZombies.delete(id);
+      }
+    }
+
+    // 2. Spawn brief muzzle flashes for newly fired non-zombie projectiles
+    const nextProjIds = new Set<string>();
+    for (const p of state.projectiles) {
+      nextProjIds.add(p.id);
+      if (!this.prevProjectileIds.has(p.id) && !p.fromZombie) {
+        this.muzzleFlashes.push({
+          pos: { x: p.pos.x, y: p.pos.y },
+          color: p.color === '#ffea00' ? '#ffd27d' : '#ffcf86',
+          ttl: 0.085,
+          maxTtl: 0.085,
+          radius: 135,
+        });
+      }
+    }
+    this.prevProjectileIds = nextProjIds;
+
+    // 3. Decay active muzzle flashes
+    if (this.muzzleFlashes.length > 0) {
+      for (let i = this.muzzleFlashes.length - 1; i >= 0; i--) {
+        this.muzzleFlashes[i].ttl -= dt;
+        if (this.muzzleFlashes[i].ttl <= 0) {
+          this.muzzleFlashes.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  private pushBloodDecal(pos: Vec2, seed: string, scale: number, alpha: number): void {
+    this.bloodDecals.push({
+      pos: { x: pos.x, y: pos.y },
+      seed,
+      scale,
+      alpha,
+    });
+    if (this.bloodDecals.length > MAX_BLOOD_DECALS) {
+      this.bloodDecals.shift();
+    }
+  }
+
+  private updateRoofAlphas(
+    state: GameState,
+    dt: number,
+    playerPos: Vec2 | undefined,
+    isPosInsideBuilding?: (pos: Vec2, building: BuildingDef) => boolean,
+  ): void {
+    const tileSize = state.map.tileSize;
+    for (const b of state.map.buildings) {
+      const inside = playerPos
+        ? isPosInsideBuilding
+          ? isPosInsideBuilding(playerPos, b)
+          : defaultInsideBuilding(playerPos, b, tileSize)
+        : false;
+      const target = inside ? 0 : 1;
+      const current = this.roofAlpha.get(b.id) ?? 1;
+      const next = current + (target - current) * Math.min(1, dt * 9.5);
+      this.roofAlpha.set(b.id, Math.abs(next - target) < 0.005 ? target : next);
+    }
+  }
+
+  private computeAimWorld(
+    options: RenderOptions,
+    player: SurvivorState | undefined,
+  ): Vec2 {
+    if (options.aimWorld) {
+      return options.aimWorld;
+    }
+    if (player) {
+      const fx = player.facing.x || 1;
+      const fy = player.facing.y || 0;
+      const len = Math.hypot(fx, fy) || 1;
+      return {
+        x: player.pos.x + (fx / len) * 220,
+        y: player.pos.y + (fy / len) * 220,
+      };
+    }
+    return { x: this.camera.x + 120, y: this.camera.y };
   }
 
   public render(state: GameState, dt: number, options: RenderOptions = {}): void {
     const ctx = this.ctx;
     const viewW = this.viewW;
     const viewH = this.viewH;
+    const props = this.ensureWorldCache(state);
     const player = state.survivors.find((s) => !s.isBot) ?? state.survivors[0];
+    const ally = state.survivors.find((s) => s.isBot && s.alive);
+    const tileSize = state.map.tileSize;
+    const isNight = state.phase === 'night';
 
     // Smooth camera tracking
     const targetCam = player ? player.pos : state.map.basePos;
@@ -157,16 +342,20 @@ export class ComicRenderer {
       this.camera.y = targetCam.y;
       this.cameraInit = true;
     } else {
-      const follow = Math.min(1, dt * 8);
+      const follow = Math.min(1, dt * 8.5);
       this.camera.x += (targetCam.x - this.camera.x) * follow;
       this.camera.y += (targetCam.y - this.camera.y) * follow;
     }
 
-    // Trigger subtle shake on new black hole casts
+    // Subtle shake on fresh black hole casts
     if (state.metrics.blackHoleCasts > 0 && state.blackHoles.length > 0) {
       const freshest = state.blackHoles[state.blackHoles.length - 1];
-      if (freshest && freshest.maxTtl - freshest.ttl < 0.12 && state.tick !== this.lastShakeTick) {
-        this.addShake(Math.min(12, 4 + freshest.level * 1.4));
+      if (
+        freshest &&
+        freshest.maxTtl - freshest.ttl < 0.12 &&
+        state.tick !== this.lastShakeTick
+      ) {
+        this.addShake(Math.min(11, 4 + freshest.level * 1.2));
         this.lastShakeTick = state.tick;
       }
     }
@@ -181,24 +370,44 @@ export class ComicRenderer {
       this.shakeIntensity = 0;
     }
 
-    // 1. Warm comic-paper backdrop with halftone dots
-    ctx.fillStyle = state.phase === 'night' ? '#2c2938' : '#efe3c6';
+    this.updateCombatEffects(state, dt);
+    this.updateRoofAlphas(state, dt, player?.pos, options.isPosInsideBuilding);
+
+    const isInsideBuilding = (pos: Vec2, b: BuildingDef) =>
+      options.isPosInsideBuilding
+        ? options.isPosInsideBuilding(pos, b)
+        : defaultInsideBuilding(pos, b, tileSize);
+
+    // 1. Dark atmospheric out-of-bounds background (zero light beige!)
+    ctx.fillStyle = isNight ? '#06090e' : '#0c110e';
     ctx.fillRect(0, 0, viewW, viewH);
-    if (this.halftonePattern) {
-      ctx.fillStyle = this.halftonePattern;
-      ctx.fillRect(0, 0, viewW, viewH);
-    }
 
     ctx.save();
     ctx.translate(shakeX, shakeY);
 
-    // 2. Ground tiles
-    this.drawTiles(state);
+    // 2. Textured ground tiles (grass, sidewalks, asphalt + stripes, floors, base pad)
+    this.drawGroundTiles(state, props);
 
-    // 3. Base nucleus glowing ring
+    // 3. Tactical Base Nucleus ground demarcation
     this.drawBaseNucleus(state);
 
-    // 4. Ground fields (Thorn/Heal zones, Black Hole vortexes)
+    // 4. Persistent blood decals on the ground plane
+    for (const decal of this.bloodDecals) {
+      if (!this.isVisibleOnScreen(decal.pos, 48)) continue;
+      drawBloodDecal(
+        ctx,
+        decal.pos,
+        decal.seed,
+        decal.scale,
+        decal.alpha,
+        this.camera,
+        viewW,
+        viewH,
+        this.zoom,
+      );
+    }
+
+    // 5. Ground ability fields (dark organic thorn zones, gravitational black holes)
     for (const tz of state.thornZones) {
       this.drawThornZone(tz, state.time);
     }
@@ -206,113 +415,223 @@ export class ComicRenderer {
       this.drawBlackHole(bh, state.time);
     }
 
-    // 5. Optional aim reticle on ground plane
+    // 6. Optional subtle tactical aim reticle on ground plane
     if (options.showAimReticle && options.aimWorld) {
       this.drawAimReticle(options.aimWorld);
     }
 
-    // 6. Depth-sorted world drawables (walls, loot, ore, extractors, turrets, survivors, zombies, projectiles)
+    // 7. Depth-sorted world drawables
     const drawables: DrawableItem[] = [];
-    const tileSize = state.map.tileSize;
 
-    // Walls & doors extruded lightly in 2.5D
+    // 7a. Walls & doors with PZ cutaway
     for (let ty = 0; ty < state.map.height; ty++) {
       const row = state.map.tiles[ty];
       for (let tx = 0; tx < state.map.width; tx++) {
         const t = row[tx];
-        if (t === 'wall' || t === 'door') {
-          const wx = tx * tileSize;
-          const wy = ty * tileSize;
-          drawables.push({
-            depth: isoDepth({ x: wx + tileSize * 0.5, y: wy + tileSize * 0.5 }),
-            draw: () => this.drawWallTile(wx, wy, tileSize, t === 'door'),
-          });
-        }
+        if (t !== 'wall' && t !== 'door') continue;
+        const wx = tx * tileSize;
+        const wy = ty * tileSize;
+        const center = { x: wx + tileSize * 0.5, y: wy + tileSize * 0.5 };
+        if (!this.isVisibleOnScreen(center, tileSize * 2.2)) continue;
+
+        const info = this.classifyWallTile(tx, ty, state.map.buildings);
+        drawables.push({
+          depth: isoDepth(center),
+          draw: () => this.drawWallOrDoor(wx, wy, tileSize, t === 'door', info),
+        });
       }
     }
 
-    // Ore nodes
+    // 7b. Interior furniture (only shown when roof is fading/open)
+    for (const furn of props.furniture) {
+      if (!this.isVisibleOnScreen(furn.pos, 96)) continue;
+      const rAlpha = this.roofAlpha.get(furn.buildingId) ?? 1;
+      if (rAlpha >= 0.92) continue;
+      const furnAlpha = Math.max(0, Math.min(1, (0.95 - rAlpha) * 1.35));
+      drawables.push({
+        depth: isoDepth(furn.pos),
+        draw: () =>
+          drawFurnitureProp(
+            ctx,
+            furn,
+            this.camera,
+            viewW,
+            viewH,
+            this.zoom,
+            furnAlpha,
+          ),
+      });
+    }
+
+    // 7c. Base survival props (generator, crates, sandbags, floodlights)
+    drawables.push({
+      depth: isoDepth({ x: state.map.basePos.x, y: state.map.basePos.y + 8 }),
+      draw: () =>
+        drawBaseProps(
+          ctx,
+          state.map.basePos,
+          isNight || (state.phase === 'day' && state.phaseTimer <= 12),
+          state.time,
+          this.camera,
+          viewW,
+          viewH,
+          this.zoom,
+        ),
+    });
+
+    // 7d. Abandoned vehicles
+    for (const car of props.cars) {
+      if (!this.isVisibleOnScreen(car.pos, 110)) continue;
+      drawables.push({
+        depth: isoDepth(car.pos),
+        draw: () => drawCarProp(ctx, car, this.camera, viewW, viewH, this.zoom),
+      });
+    }
+
+    // 7e. Trees, bushes, fences, street lamp posts
+    for (const tree of props.trees) {
+      if (!this.isVisibleOnScreen(tree.pos, 130)) continue;
+      drawables.push({
+        depth: isoDepth(tree.pos),
+        draw: () =>
+          drawTreeProp(
+            ctx,
+            tree,
+            state.time,
+            this.camera,
+            viewW,
+            viewH,
+            this.zoom,
+          ),
+      });
+    }
+
+    for (const bush of props.bushes) {
+      if (!this.isVisibleOnScreen(bush.pos, 48)) continue;
+      drawables.push({
+        depth: isoDepth(bush.pos),
+        draw: () => drawBushProp(ctx, bush, this.camera, viewW, viewH, this.zoom),
+      });
+    }
+
+    for (const fence of props.fences) {
+      const mid = {
+        x: (fence.start.x + fence.end.x) * 0.5,
+        y: (fence.start.y + fence.end.y) * 0.5,
+      };
+      if (!this.isVisibleOnScreen(mid, 280)) continue;
+      drawables.push({
+        depth: isoDepth(mid) - 1,
+        draw: () => drawFenceProp(ctx, fence, this.camera, viewW, viewH, this.zoom),
+      });
+    }
+
+    const lampsLit = isNight || (state.phase === 'day' && state.phaseTimer <= 12);
+    for (const lamp of props.lampPosts) {
+      if (!this.isVisibleOnScreen(lamp.pos, 130)) continue;
+      drawables.push({
+        depth: isoDepth(lamp.pos),
+        draw: () =>
+          drawLampPost(ctx, lamp, lampsLit, this.camera, viewW, viewH, this.zoom),
+      });
+    }
+
+    // 7f. Ore nodes (realistic dark mineral rock with colored veins)
     for (const node of state.oreNodes) {
       if (node.depleted) continue;
+      if (!this.isVisibleOnScreen(node.pos, 64)) continue;
       drawables.push({
         depth: isoDepth(node.pos),
         draw: () => this.drawOreNode(node),
       });
     }
 
-    // World loot
+    // 7g. World loot (subtle halo + label only when nearby or inside open building)
     const playerPos = player?.pos;
-    const isInsideBuilding = (pos: Vec2, b: BuildingDef) =>
-      options.isPosInsideBuilding
-        ? options.isPosInsideBuilding(pos, b)
-        : defaultInsideBuilding(pos, b, tileSize);
-
     for (const l of state.loot) {
       if (l.collected) continue;
-      let showLabel = true;
+      if (!this.isVisibleOnScreen(l.pos, 64)) continue;
+      let insideClosedBuilding = false;
+      let showLabel = false;
+      const distToPlayer = playerPos
+        ? Math.hypot(l.pos.x - playerPos.x, l.pos.y - playerPos.y)
+        : Infinity;
+
       for (const b of state.map.buildings) {
         if (isInsideBuilding(l.pos, b)) {
-          const playerInside = playerPos ? isInsideBuilding(playerPos, b) : false;
-          if (!playerInside) {
-            showLabel = false;
+          const rAlpha = this.roofAlpha.get(b.id) ?? 1;
+          if (rAlpha > 0.72) {
+            insideClosedBuilding = true;
+          } else {
+            showLabel = distToPlayer < 240;
           }
           break;
         }
       }
+      if (insideClosedBuilding) continue;
+      if (!showLabel && distToPlayer < 165) {
+        showLabel = true;
+      }
+
       drawables.push({
         depth: isoDepth(l.pos),
         draw: () => this.drawLoot(l, state.time, showLabel),
       });
     }
 
-    // Extractors
+    // 7h. Extractors & turrets (industrial dark style)
     for (const ex of state.extractors) {
+      if (!this.isVisibleOnScreen(ex.pos, 64)) continue;
       drawables.push({
         depth: isoDepth(ex.pos),
         draw: () => this.drawExtractor(ex, state.time),
       });
     }
 
-    // Turrets
     for (const tu of state.turrets) {
+      if (!this.isVisibleOnScreen(tu.pos, 64)) continue;
       drawables.push({
         depth: isoDepth(tu.pos),
         draw: () => this.drawTurret(tu),
       });
     }
 
-    // Zombies
+    // 7i. Zombies
     for (const z of state.zombies) {
+      if (!this.isVisibleOnScreen(z.pos, 72)) continue;
       drawables.push({
         depth: isoDepth(z.pos),
-        draw: () => this.drawZombie(z, state.time),
+        draw: () =>
+          drawDetailedZombie(ctx, z, state.time, this.camera, viewW, viewH, this.zoom),
       });
     }
 
-    // Survivors
+    // 7j. Survivors
+    const aimWorld = this.computeAimWorld(options, player);
     for (const s of state.survivors) {
       drawables.push({
         depth: isoDepth(s.pos),
-        draw: () => this.drawSurvivor(s, state.time),
+        draw: () =>
+          drawDetailedSurvivor(
+            ctx,
+            s,
+            state.time,
+            !s.isBot ? aimWorld : null,
+            this.camera,
+            viewW,
+            viewH,
+            this.zoom,
+            !s.isBot,
+          ),
       });
     }
 
-    // Projectiles
+    // 7k. Projectiles with thin tracer & warm glow
     for (const p of state.projectiles) {
+      if (!this.isVisibleOnScreen(p.pos, 48)) continue;
       drawables.push({
         depth: isoDepth(p.pos) + 12,
-        draw: () => {
-          const sc = worldToScreen(p.pos, this.camera, viewW, viewH, this.zoom);
-          ctx.save();
-          ctx.fillStyle = p.color;
-          ctx.strokeStyle = '#111111';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(sc.x, sc.y - 16, p.fromZombie ? 5 : 4, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        },
+        draw: () => this.drawProjectile(p),
       });
     }
 
@@ -321,28 +640,135 @@ export class ComicRenderer {
       item.draw();
     }
 
-    // 7. Project Zomboid-style cutaway building roofs
-    this.drawBuildingRoofs(state, dt, player?.pos, options.isPosInsideBuilding);
+    // 8. Real flat/gable Project Zomboid roofs with eaves & rooftop details
+    this.drawBuildingRoofs(state);
 
-    // 8. Floating HQ onomatopoeias
+    // 9. Atmospheric lighting + dynamic flashlight cone
+    const extraLights = this.collectExtraLights(state, props, playerPos);
+    const activeFlashes: MuzzleFlashLight[] = this.muzzleFlashes.map((mf) => {
+      const k = Math.max(0, mf.ttl / mf.maxTtl);
+      return {
+        pos: mf.pos,
+        color: mf.color,
+        radius: mf.radius * (0.7 + k * 0.4),
+        intensity: k * 0.92,
+      };
+    });
+
+    this.lighting.renderLighting(ctx, state, {
+      camera: this.camera,
+      viewW,
+      viewH,
+      zoom: this.zoom,
+      aimWorld,
+      lampPosts: props.lampPosts,
+      playerPos: player ? player.pos : state.map.basePos,
+      allyPos: ally?.pos,
+      time: state.time,
+      extraLights,
+      muzzleFlashes: activeFlashes,
+      basePos: state.map.basePos,
+    });
+
+    // 10. Restrained dark comic onomatopoeias on top
     drawOnomatopoeias(ctx, state.events, this.camera, viewW, viewH, this.zoom);
 
     ctx.restore();
-
-    // 9. Night comic vignette overlay
-    if (state.phase === 'night') {
-      this.drawNightVignette(state.time);
-    }
-
-    // 10. Subtle comic-page outer ink frame
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(3, 3, viewW - 6, viewH - 6);
   }
 
-  private drawTiles(state: GameState): void {
+  private collectExtraLights(
+    state: GameState,
+    props: WorldProps,
+    playerPos: Vec2 | undefined,
+  ): ExtraLight[] {
+    const lights: ExtraLight[] = [];
+    // Add cyan monitor glow inside Lab de Física when player is near or inside
+    const lab = state.map.buildings.find((b) => b.id === 'lab_fisica');
+    const labAlpha = lab ? (this.roofAlpha.get(lab.id) ?? 1) : 1;
+    const nearLab =
+      playerPos && lab
+        ? Math.hypot(
+            playerPos.x - (lab.bounds.x + lab.bounds.w * 0.5) * state.map.tileSize,
+            playerPos.y - (lab.bounds.y + lab.bounds.h * 0.5) * state.map.tileSize,
+          ) < 340
+        : false;
+
+    if (labAlpha < 0.85 || nearLab) {
+      for (const furn of props.furniture) {
+        if (furn.glowColor && furn.glowRadius) {
+          if (furn.buildingId === 'lab_fisica' || (this.roofAlpha.get(furn.buildingId) ?? 1) < 0.7) {
+            lights.push({
+              pos: furn.pos,
+              radius: furn.glowRadius,
+              color: furn.glowColor,
+              intensity: 0.65,
+              kind: 'monitor',
+            });
+          }
+        }
+      }
+    }
+    return lights;
+  }
+
+  private isVisibleOnScreen(worldPos: Vec2, marginPx: number): boolean {
+    const sp = worldToScreen(worldPos, this.camera, this.viewW, this.viewH, this.zoom);
+    return (
+      sp.x + marginPx >= 0 &&
+      sp.x - marginPx <= this.viewW &&
+      sp.y + marginPx >= 0 &&
+      sp.y - marginPx <= this.viewH
+    );
+  }
+
+  private classifyWallTile(
+    tx: number,
+    ty: number,
+    buildings: BuildingDef[],
+  ): WallTileInfo {
+    const building = findBuildingAtTile(tx, ty, buildings);
+    if (!building) {
+      return {
+        building: null,
+        isFrontWall: false,
+        hasWindow: false,
+        isOuterNorth: false,
+        isOuterWest: false,
+        isOuterSouth: false,
+        isOuterEast: false,
+      };
+    }
+
+    const { x, y, w, h } = building.bounds;
+    const isOuterNorth = ty === y;
+    const isOuterWest = tx === x;
+    const isOuterSouth = ty === y + h - 1;
+    const isOuterEast = tx === x + w - 1;
+    const isFrontWall = isOuterSouth || isOuterEast;
+
+    // Place dark reflective windows symmetrically along outer walls (never at corners or doors)
+    const isCorner =
+      (isOuterNorth || isOuterSouth) && (isOuterWest || isOuterEast);
+    const isDoor = tx === building.doorTile.x && ty === building.doorTile.y;
+    const onSpan =
+      ((isOuterNorth || isOuterSouth) && Math.abs(tx - (x + 2)) % 2 === 0) ||
+      ((isOuterWest || isOuterEast) && Math.abs(ty - (y + 2)) % 2 === 0);
+    const hasWindow = !isCorner && !isDoor && onSpan;
+
+    return {
+      building,
+      isFrontWall,
+      hasWindow,
+      isOuterNorth,
+      isOuterWest,
+      isOuterSouth,
+      isOuterEast,
+    };
+  }
+
+  private drawGroundTiles(state: GameState, props: WorldProps): void {
     const ctx = this.ctx;
-    const { width, height, tileSize, tiles } = state.map;
+    const { width, height, tileSize, tiles, buildings } = state.map;
 
     for (let ty = 0; ty < height; ty++) {
       const row = tiles[ty];
@@ -350,7 +776,7 @@ export class ComicRenderer {
         const tile = row[tx];
         const wx = tx * tileSize;
         const wy = ty * tileSize;
-        const pts = tileDiamond(
+        const corners = tileDiamond(
           wx,
           wy,
           tileSize,
@@ -360,42 +786,507 @@ export class ComicRenderer {
           this.zoom,
         );
 
-        // Simple viewport culling
-        const minX = Math.min(pts[0].x, pts[1].x, pts[2].x, pts[3].x);
-        const maxX = Math.max(pts[0].x, pts[1].x, pts[2].x, pts[3].x);
-        const minY = Math.min(pts[0].y, pts[1].y, pts[2].y, pts[3].y);
-        const maxY = Math.max(pts[0].y, pts[1].y, pts[2].y, pts[3].y);
-        if (maxX < -20 || minX > this.viewW + 20 || maxY < -20 || minY > this.viewH + 20) {
+        const minX = Math.min(corners[0].x, corners[1].x, corners[2].x, corners[3].x);
+        const maxX = Math.max(corners[0].x, corners[1].x, corners[2].x, corners[3].x);
+        const minY = Math.min(corners[0].y, corners[1].y, corners[2].y, corners[3].y);
+        const maxY = Math.max(corners[0].y, corners[1].y, corners[2].y, corners[3].y);
+        if (maxX < -24 || minX > this.viewW + 24 || maxY < -24 || minY > this.viewH + 24) {
           continue;
         }
 
-        let fill = TILE_FILL[tile] ?? TILE_FILL.grass;
-        if (tile === 'grass' && (tx + ty) % 2 === 1) {
-          fill = TILE_FILL.grassAlt;
+        if (tile === 'street') {
+          fillIsoDiamondTextured(
+            ctx,
+            corners,
+            this.textures.asphalt,
+            ASPHALT_FALLBACK_COLOR,
+            { stroke: 'rgba(18, 20, 24, 0.35)', lineWidth: 0.6 },
+          );
+          // Faded yellow stripes along central avenues (x=17/18, y=17/18) and outer ring
+          const isHorizAvenue = (ty === 17 || ty === 18) && tx % 2 === 0 && (tx < 16 || tx > 19);
+          const isVertAvenue = (tx === 17 || tx === 18) && ty % 2 === 0 && (ty < 16 || ty > 19);
+          const isOuterRingH = (ty === 3 || ty === height - 4) && tx % 3 === 1 && tx > 4 && tx < width - 5;
+          const isOuterRingV = (tx === 3 || tx === width - 4) && ty % 3 === 1 && ty > 4 && ty < height - 5;
+          if (isHorizAvenue || isOuterRingH) {
+            drawAsphaltRoadStripe(
+              ctx,
+              wx,
+              wy,
+              tileSize,
+              'h',
+              this.camera,
+              this.viewW,
+              this.viewH,
+              this.zoom,
+            );
+          } else if (isVertAvenue || isOuterRingV) {
+            drawAsphaltRoadStripe(
+              ctx,
+              wx,
+              wy,
+              tileSize,
+              'v',
+              this.camera,
+              this.viewW,
+              this.viewH,
+              this.zoom,
+            );
+          }
+          continue;
         }
-        drawPolygon(ctx, pts, fill, 'rgba(17,17,17,0.18)', 1);
 
-        // Street dashed lane markings
-        if (tile === 'street' && (tx % 2 === 0 || ty % 2 === 0)) {
-          const midA = {
-            x: (pts[0].x + pts[3].x) * 0.5,
-            y: (pts[0].y + pts[3].y) * 0.5,
-          };
-          const midB = {
-            x: (pts[1].x + pts[2].x) * 0.5,
-            y: (pts[1].y + pts[2].y) * 0.5,
-          };
-          ctx.save();
-          ctx.strokeStyle = 'rgba(255, 224, 102, 0.38)';
-          ctx.lineWidth = 2;
-          ctx.setLineDash([6, 6]);
-          ctx.beginPath();
-          ctx.moveTo(midA.x, midA.y);
-          ctx.lineTo(midB.x, midB.y);
-          ctx.stroke();
-          ctx.restore();
+        if (tile === 'base') {
+          fillIsoDiamondTextured(
+            ctx,
+            corners,
+            this.textures.baseFloor,
+            BASE_FALLBACK_COLOR,
+            { stroke: 'rgba(20, 26, 32, 0.55)', lineWidth: 0.8 },
+          );
+          continue;
         }
+
+        if (tile === 'floor' || tile === 'door' || tile === 'wall') {
+          const b = findBuildingAtTile(tx, ty, buildings);
+          const style = b ? getFloorStyleForBuilding(b.id) : 'industrial_concrete';
+          fillIsoDiamondTextured(
+            ctx,
+            corners,
+            this.textures.floors[style],
+            FLOOR_FALLBACK_COLORS[style],
+            { stroke: 'rgba(18, 20, 22, 0.28)', lineWidth: 0.5 },
+          );
+          continue;
+        }
+
+        if (props.sidewalkTiles.has(`${tx},${ty}`)) {
+          fillIsoDiamondTextured(
+            ctx,
+            corners,
+            this.textures.sidewalk,
+            SIDEWALK_FALLBACK_COLOR,
+            { stroke: 'rgba(32, 36, 40, 0.48)', lineWidth: 0.8, bevel: true },
+          );
+          continue;
+        }
+
+        // Autumnal grass with 3 deterministic variants
+        const variant = hashInt(tx, ty, 7) % 3;
+        fillIsoDiamondTextured(
+          ctx,
+          corners,
+          this.textures.grass[variant],
+          GRASS_FALLBACK_COLORS[variant],
+          { stroke: 'rgba(24, 32, 20, 0.16)', lineWidth: 0.4 },
+        );
       }
+    }
+  }
+
+  private drawWallOrDoor(
+    wx: number,
+    wy: number,
+    tileSize: number,
+    isDoor: boolean,
+    info: WallTileInfo,
+  ): void {
+    const ctx = this.ctx;
+    const palette: WallPalette = info.building
+      ? getWallPaletteForBuilding(info.building.id)
+      : getWallPaletteForBuilding('default');
+    const rAlpha = info.building ? (this.roofAlpha.get(info.building.id) ?? 1) : 1;
+    const isCutaway = info.isFrontWall && rAlpha < 0.85;
+    const cutT = info.isFrontWall ? Math.max(0, Math.min(1, (0.85 - rAlpha) / 0.65)) : 0;
+
+    const fullH = isDoor ? DOOR_HEIGHT_FULL : WALL_HEIGHT_FULL;
+    const hWorld = fullH + (WALL_HEIGHT_CUTAWAY - fullH) * cutT;
+    const hPx = hWorld * this.zoom;
+
+    const base = tileDiamond(
+      wx,
+      wy,
+      tileSize,
+      this.camera,
+      this.viewW,
+      this.viewH,
+      this.zoom,
+    );
+    const top = base.map((p) => ({ x: p.x, y: p.y - hPx })) as [Vec2, Vec2, Vec2, Vec2];
+    const wallTex = this.textures.walls[palette.material];
+
+    if (isDoor && !isCutaway) {
+      this.drawDoorTile(base, top, palette, info);
+      return;
+    }
+
+    // West/left visible face (lighter)
+    const leftFace: [Vec2, Vec2, Vec2, Vec2] = [base[3], base[2], top[2], top[3]];
+    fillIsoWallFaceTextured(
+      ctx,
+      leftFace,
+      wallTex.west,
+      palette.west,
+      'rgba(255,255,255,0.03)',
+      'rgba(12, 16, 18, 0.72)',
+    );
+
+    // East/south-right visible face (darker)
+    const rightFace: [Vec2, Vec2, Vec2, Vec2] = [base[2], base[1], top[1], top[2]];
+    fillIsoWallFaceTextured(
+      ctx,
+      rightFace,
+      wallTex.south,
+      palette.south,
+      'rgba(4, 8, 12, 0.22)',
+      'rgba(12, 16, 18, 0.72)',
+    );
+
+    // Subtle colored building trim line along full walls
+    if (!isCutaway && hPx > 28 * this.zoom) {
+      const trimYOff = 5 * this.zoom;
+      ctx.strokeStyle = palette.trim;
+      ctx.globalAlpha = 0.45;
+      ctx.lineWidth = Math.max(1, 1.8 * this.zoom);
+      ctx.beginPath();
+      ctx.moveTo(top[3].x, top[3].y + trimYOff);
+      ctx.lineTo(top[2].x, top[2].y + trimYOff);
+      ctx.lineTo(top[1].x, top[1].y + trimYOff);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Windows on full-height outer walls
+    if (info.hasWindow && !isCutaway && hPx > 34 * this.zoom) {
+      if (info.isOuterSouth || info.isOuterNorth) {
+        this.drawWallWindow(base[3], base[2], hPx, palette.trim, false);
+      }
+      if (info.isOuterEast || info.isOuterWest) {
+        this.drawWallWindow(base[2], base[1], hPx, palette.trim, true);
+      }
+    }
+
+    // Top cap (clean dark gray cross-section when cut away)
+    drawQuad(
+      ctx,
+      top,
+      isCutaway ? '#23282e' : palette.top,
+      isCutaway ? '#111418' : 'rgba(12, 16, 18, 0.78)',
+      isCutaway ? 1.1 : 0.9,
+    );
+  }
+
+  private drawWallWindow(
+    pLeft: Vec2,
+    pRight: Vec2,
+    wallHPx: number,
+    trimColor: string,
+    darkerFace: boolean,
+  ): void {
+    const ctx = this.ctx;
+    const t0 = 0.24;
+    const t1 = 0.76;
+    const yBotOff = wallHPx * 0.28;
+    const yTopOff = wallHPx * 0.72;
+
+    const lerp = (a: Vec2, b: Vec2, t: number): Vec2 => ({
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+    });
+
+    const b0 = lerp(pLeft, pRight, t0);
+    const b1 = lerp(pLeft, pRight, t1);
+    const glass: [Vec2, Vec2, Vec2, Vec2] = [
+      { x: b0.x, y: b0.y - yTopOff },
+      { x: b1.x, y: b1.y - yTopOff },
+      { x: b1.x, y: b1.y - yBotOff },
+      { x: b0.x, y: b0.y - yBotOff },
+    ];
+
+    // Dark reflective window glass
+    drawQuad(
+      ctx,
+      glass,
+      darkerFace ? '#131f28' : '#1b2b36',
+      trimColor,
+      Math.max(1, 1.8 * this.zoom),
+    );
+
+    // Subtle glass reflection diagonal
+    ctx.save();
+    ctx.strokeStyle = 'rgba(165, 205, 228, 0.26)';
+    ctx.lineWidth = Math.max(1, 1.4 * this.zoom);
+    ctx.beginPath();
+    ctx.moveTo(
+      glass[0].x + (glass[1].x - glass[0].x) * 0.22,
+      glass[0].y + (glass[3].y - glass[0].y) * 0.16,
+    );
+    ctx.lineTo(
+      glass[0].x + (glass[1].x - glass[0].x) * 0.45,
+      glass[0].y + (glass[3].y - glass[0].y) * 0.85,
+    );
+    ctx.stroke();
+
+    // Cross mullion
+    const midTop = lerp(glass[0], glass[1], 0.5);
+    const midBot = lerp(glass[3], glass[2], 0.5);
+    const midLeft = lerp(glass[0], glass[3], 0.5);
+    const midRight = lerp(glass[1], glass[2], 0.5);
+    ctx.strokeStyle = darkerFace ? '#363c42' : '#50565c';
+    ctx.lineWidth = Math.max(0.8, 1.1 * this.zoom);
+    ctx.beginPath();
+    ctx.moveTo(midTop.x, midTop.y);
+    ctx.lineTo(midBot.x, midBot.y);
+    ctx.moveTo(midLeft.x, midLeft.y);
+    ctx.lineTo(midRight.x, midRight.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawDoorTile(
+    base: [Vec2, Vec2, Vec2, Vec2],
+    top: [Vec2, Vec2, Vec2, Vec2],
+    palette: WallPalette,
+    info: WallTileInfo,
+  ): void {
+    const ctx = this.ctx;
+    const isMetal =
+      info.building?.id === 'lab_fisica' ||
+      info.building?.id === 'oficina_engenheiro';
+    const frameColor = isMetal ? '#3e464e' : palette.trim;
+    const leafColor = isMetal ? '#535e69' : '#5c3e26';
+
+    // Threshold plate on floor
+    drawQuad(ctx, base, '#32363b', '#1a1d20', 0.9);
+
+    // Side jamb posts
+    const postW = 3.5 * this.zoom;
+    ctx.save();
+    ctx.strokeStyle = frameColor;
+    ctx.lineWidth = postW;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.moveTo(base[3].x, base[3].y);
+    ctx.lineTo(top[3].x, top[3].y);
+    ctx.moveTo(base[1].x, base[1].y);
+    ctx.lineTo(top[1].x, top[1].y);
+    ctx.moveTo(top[3].x, top[3].y);
+    ctx.lineTo(top[2].x, top[2].y);
+    ctx.lineTo(top[1].x, top[1].y);
+    ctx.stroke();
+
+    // Ajar door leaf swung inward slightly
+    const hinge = base[3];
+    const openEnd = {
+      x: hinge.x + (base[2].x - hinge.x) * 0.48 + (base[0].x - hinge.x) * 0.35,
+      y: hinge.y + (base[2].y - hinge.y) * 0.48 + (base[0].y - hinge.y) * 0.35,
+    };
+    const liftY = top[3].y - base[3].y;
+    drawQuad(
+      ctx,
+      [
+        hinge,
+        openEnd,
+        { x: openEnd.x, y: openEnd.y + liftY },
+        { x: hinge.x, y: hinge.y + liftY },
+      ],
+      leafColor,
+      '#1a1512',
+      1.1,
+    );
+
+    // Brass / steel handle dot
+    ctx.fillStyle = isMetal ? '#aeb8c2' : '#b8944a';
+    ctx.beginPath();
+    ctx.arc(
+      hinge.x + (openEnd.x - hinge.x) * 0.78,
+      hinge.y + (openEnd.y - hinge.y) * 0.78 + liftY * 0.44,
+      Math.max(1.2, 1.8 * this.zoom),
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawBuildingRoofs(state: GameState): void {
+    const ctx = this.ctx;
+    const tileSize = state.map.tileSize;
+
+    for (const b of state.map.buildings) {
+      const alpha = this.roofAlpha.get(b.id) ?? 1;
+      if (alpha < 0.03) continue;
+
+      const x0 = b.bounds.x * tileSize - ROOF_EAVE_OVERHANG;
+      const y0 = b.bounds.y * tileSize - ROOF_EAVE_OVERHANG;
+      const x1 = (b.bounds.x + b.bounds.w) * tileSize + ROOF_EAVE_OVERHANG;
+      const y1 = (b.bounds.y + b.bounds.h) * tileSize + ROOF_EAVE_OVERHANG;
+      const wallLift = WALL_HEIGHT_FULL * this.zoom;
+
+      const r0 = worldToScreen({ x: x0, y: y0 }, this.camera, this.viewW, this.viewH, this.zoom);
+      const r1 = worldToScreen({ x: x1, y: y0 }, this.camera, this.viewW, this.viewH, this.zoom);
+      const r2 = worldToScreen({ x: x1, y: y1 }, this.camera, this.viewW, this.viewH, this.zoom);
+      const r3 = worldToScreen({ x: x0, y: y1 }, this.camera, this.viewW, this.viewH, this.zoom);
+      r0.y -= wallLift;
+      r1.y -= wallLift;
+      r2.y -= wallLift;
+      r3.y -= wallLift;
+
+      // Muted dark shingle/tar roof palette (never cartoonish bright!)
+      const isFlatIndustrial =
+        b.id === 'lab_fisica' ||
+        b.id === 'oficina_engenheiro' ||
+        b.id === 'farmacia_central';
+      const baseRoof = darkenHex(b.roofColor, 0.54);
+      const darkSlope = darkenHex(b.roofColor, 0.36);
+      const lightSlope = darkenHex(b.roofColor, 0.62);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+
+      // Subtle eave shadow along top edge of walls
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+      ctx.lineWidth = Math.max(2, 5 * this.zoom);
+      ctx.beginPath();
+      ctx.moveTo(r3.x, r3.y + 3 * this.zoom);
+      ctx.lineTo(r2.x, r2.y + 3 * this.zoom);
+      ctx.lineTo(r1.x, r1.y + 3 * this.zoom);
+      ctx.stroke();
+
+      let labelPos: Vec2;
+      if (isFlatIndustrial) {
+        // Flat tar/gravel commercial roof with raised parapet border
+        drawQuad(ctx, [r0, r1, r2, r3], '#2d3136', '#16191d', 1.4);
+        const inset = 0.08;
+        const lerp = (p: Vec2, c: Vec2) => ({
+          x: p.x + (c.x - p.x) * inset,
+          y: p.y + (c.y - p.y) * inset,
+        });
+        const center = {
+          x: (r0.x + r2.x) * 0.5,
+          y: (r0.y + r2.y) * 0.5,
+        };
+        drawQuad(
+          ctx,
+          [lerp(r0, center), lerp(r1, center), lerp(r2, center), lerp(r3, center)],
+          '#383d44',
+          '#23272c',
+          1.2,
+        );
+        // Subtle tar seam lines
+        ctx.strokeStyle = 'rgba(18, 20, 24, 0.42)';
+        ctx.lineWidth = 1;
+        for (let i = 1; i <= 3; i++) {
+          const t = i / 4;
+          ctx.beginPath();
+          ctx.moveTo(r0.x + (r1.x - r0.x) * t, r0.y + (r1.y - r0.y) * t);
+          ctx.lineTo(r3.x + (r2.x - r3.x) * t, r3.y + (r2.y - r3.y) * t);
+          ctx.stroke();
+        }
+        // Rooftop AC unit / vent box
+        const acPos = {
+          x: center.x - 28 * this.zoom,
+          y: center.y - 6 * this.zoom,
+        };
+        ctx.fillStyle = '#4f565e';
+        ctx.strokeStyle = '#181c20';
+        ctx.lineWidth = 1;
+        ctx.fillRect(acPos.x - 14 * this.zoom, acPos.y - 12 * this.zoom, 28 * this.zoom, 16 * this.zoom);
+        ctx.strokeRect(acPos.x - 14 * this.zoom, acPos.y - 12 * this.zoom, 28 * this.zoom, 16 * this.zoom);
+        ctx.fillStyle = '#252a30';
+        ctx.beginPath();
+        ctx.arc(acPos.x, acPos.y - 4 * this.zoom, 5 * this.zoom, 0, Math.PI * 2);
+        ctx.fill();
+
+        labelPos = { x: center.x, y: center.y + 8 * this.zoom };
+      } else {
+        // Real two-slope gable roof aligned to longest building axis (NOT a pyramid!)
+        const ridgeLift = 26 * this.zoom;
+        const alongX = b.bounds.w >= b.bounds.h;
+        const ridgeA = alongX
+          ? { x: (r0.x + r3.x) * 0.5, y: (r0.y + r3.y) * 0.5 - ridgeLift }
+          : { x: (r0.x + r1.x) * 0.5, y: (r0.y + r1.y) * 0.5 - ridgeLift };
+        const ridgeB = alongX
+          ? { x: (r1.x + r2.x) * 0.5, y: (r1.y + r2.y) * 0.5 - ridgeLift }
+          : { x: (r3.x + r2.x) * 0.5, y: (r3.y + r2.y) * 0.5 - ridgeLift };
+
+        if (alongX) {
+          drawQuad(ctx, [r0, r1, ridgeB, ridgeA], lightSlope, '#15181c', 1.2);
+          drawQuad(ctx, [ridgeA, ridgeB, r2, r3], darkSlope, '#15181c', 1.2);
+          drawQuad(ctx, [r1, r2, ridgeB], darkenHex(baseRoof, 0.72), '#15181c', 1.1);
+          drawQuad(ctx, [r3, r0, ridgeA], darkenHex(baseRoof, 0.85), '#15181c', 1.1);
+        } else {
+          drawQuad(ctx, [r0, ridgeA, ridgeB, r3], lightSlope, '#15181c', 1.2);
+          drawQuad(ctx, [ridgeA, r1, r2, ridgeB], darkSlope, '#15181c', 1.2);
+          drawQuad(ctx, [r0, r1, ridgeA], darkenHex(baseRoof, 0.82), '#15181c', 1.1);
+          drawQuad(ctx, [r3, ridgeB, r2], darkenHex(baseRoof, 0.68), '#15181c', 1.1);
+        }
+
+        // Subtle shingle course lines along the front slope
+        ctx.strokeStyle = 'rgba(10, 12, 16, 0.34)';
+        ctx.lineWidth = 0.9;
+        for (let i = 1; i <= 4; i++) {
+          const t = i / 5;
+          if (alongX) {
+            ctx.beginPath();
+            ctx.moveTo(ridgeA.x + (r3.x - ridgeA.x) * t, ridgeA.y + (r3.y - ridgeA.y) * t);
+            ctx.lineTo(ridgeB.x + (r2.x - ridgeB.x) * t, ridgeB.y + (r2.y - ridgeB.y) * t);
+            ctx.stroke();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(ridgeA.x + (r1.x - ridgeA.x) * t, ridgeA.y + (r1.y - ridgeA.y) * t);
+            ctx.lineTo(ridgeB.x + (r2.x - ridgeB.x) * t, ridgeB.y + (r2.y - ridgeB.y) * t);
+            ctx.stroke();
+          }
+        }
+
+        // Ridge cap beam
+        ctx.strokeStyle = '#1b1f24';
+        ctx.lineWidth = Math.max(2, 3.2 * this.zoom);
+        ctx.beginPath();
+        ctx.moveTo(ridgeA.x, ridgeA.y);
+        ctx.lineTo(ridgeB.x, ridgeB.y);
+        ctx.stroke();
+
+        // Small brick chimney near ridge
+        const ch = {
+          x: ridgeA.x + (ridgeB.x - ridgeA.x) * 0.25,
+          y: ridgeA.y + (ridgeB.y - ridgeA.y) * 0.25,
+        };
+        ctx.fillStyle = '#4f3832';
+        ctx.strokeStyle = '#1a1412';
+        ctx.lineWidth = 1;
+        ctx.fillRect(ch.x - 6 * this.zoom, ch.y - 14 * this.zoom, 12 * this.zoom, 15 * this.zoom);
+        ctx.strokeRect(ch.x - 6 * this.zoom, ch.y - 14 * this.zoom, 12 * this.zoom, 15 * this.zoom);
+        ctx.fillStyle = '#26201e';
+        ctx.fillRect(ch.x - 7 * this.zoom, ch.y - 16 * this.zoom, 14 * this.zoom, 3 * this.zoom);
+
+        labelPos = {
+          x: (ridgeA.x + ridgeB.x) * 0.5,
+          y: (ridgeA.y + ridgeB.y) * 0.5 + 16 * this.zoom,
+        };
+      }
+
+      // Discrete nameplate only while roof is visible (alpha > 0.25)
+      if (alpha > 0.25) {
+        const label = b.name.toUpperCase();
+        ctx.font = `700 ${Math.max(9, Math.round(10 * this.zoom))}px "Segoe UI", "Inter", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const pillW = ctx.measureText(label).width + 14;
+        const pillH = 18;
+        ctx.fillStyle = 'rgba(12, 16, 20, 0.78)';
+        ctx.strokeStyle = 'rgba(180, 190, 200, 0.32)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(labelPos.x - pillW * 0.5, labelPos.y - pillH * 0.5, pillW, pillH, 3);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#d4dbe0';
+        ctx.fillText(label, labelPos.x, labelPos.y + 0.5);
+        ctx.textBaseline = 'alphabetic';
+      }
+
+      ctx.restore();
     }
   }
 
@@ -410,287 +1301,145 @@ export class ComicRenderer {
     );
     const rx = state.map.baseRadius * this.zoom * 1.15;
     const ry = rx * 0.5;
-    const pulse = 1 + Math.sin(state.time * 3) * 0.04;
+    const pulse = 0.85 + Math.sin(state.time * 2.4) * 0.15;
 
     ctx.save();
-    // Glowing rim
+    // Subtle tactical perimeter line
     ctx.beginPath();
-    ctx.ellipse(center.x, center.y, rx * pulse, ry * pulse, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0, 180, 216, 0.16)';
+    ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(56, 82, 102, 0.14)';
     ctx.fill();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = '#00b4d8';
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = `rgba(110, 158, 186, ${(0.38 * pulse).toFixed(3)})`;
+    ctx.setLineDash([8 * this.zoom, 6 * this.zoom]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Compact industrial beacon pad at exact center
+    ctx.beginPath();
+    ctx.ellipse(center.x, center.y, rx * 0.24, ry * 0.24, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#2c3640';
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = '#6c879c';
     ctx.stroke();
 
-    // Inner nucleus core
     ctx.beginPath();
-    ctx.ellipse(center.x, center.y, rx * 0.35, ry * 0.35, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffd43b';
+    ctx.ellipse(center.x, center.y, rx * 0.09, ry * 0.09, 0, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(168, 212, 240, ${(0.62 * pulse).toFixed(3)})`;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#111111';
-    ctx.stroke();
 
-    // Comic label
-    ctx.font = '900 11px "Impact", "Arial Black", sans-serif';
+    ctx.font = `700 ${Math.max(8, Math.round(9 * this.zoom))}px "Segoe UI", "Inter", sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#111111';
-    ctx.fillText('NÚCLEO DA BASE', center.x, center.y + 4);
+    ctx.fillStyle = 'rgba(205, 218, 228, 0.72)';
+    ctx.fillText('BASE', center.x, center.y + ry * 0.42);
     ctx.restore();
-  }
-
-  private drawWallTile(wx: number, wy: number, tileSize: number, isDoor: boolean): void {
-    const ctx = this.ctx;
-    const h = isDoor ? 14 : 26;
-    const pts = tileDiamond(
-      wx,
-      wy,
-      tileSize,
-      this.camera,
-      this.viewW,
-      this.viewH,
-      this.zoom,
-    );
-    const topPts = pts.map((p) => ({ x: p.x, y: p.y - h }));
-
-    // Left face
-    drawPolygon(
-      ctx,
-      [pts[3], pts[2], topPts[2], topPts[3]],
-      isDoor ? '#8b572a' : '#5e5347',
-      '#111111',
-      1.8,
-    );
-    // Right face
-    drawPolygon(
-      ctx,
-      [pts[2], pts[1], topPts[1], topPts[2]],
-      isDoor ? '#6b4220' : '#403830',
-      '#111111',
-      1.8,
-    );
-    // Top cap
-    drawPolygon(
-      ctx,
-      topPts,
-      isDoor ? '#b07d4f' : '#7a6f62',
-      '#111111',
-      2,
-    );
-  }
-
-  private drawBuildingRoofs(
-    state: GameState,
-    dt: number,
-    playerPos: Vec2 | undefined,
-    isPosInsideBuilding?: (pos: Vec2, building: BuildingDef) => boolean,
-  ): void {
-    const ctx = this.ctx;
-    const tileSize = state.map.tileSize;
-
-    for (const b of state.map.buildings) {
-      const inside = playerPos
-        ? isPosInsideBuilding
-          ? isPosInsideBuilding(playerPos, b)
-          : defaultInsideBuilding(playerPos, b, tileSize)
-        : false;
-
-      const targetAlpha = inside ? 0.08 : 0.96;
-      const current = this.roofAlpha.get(b.id) ?? 0.96;
-      const next = current + (targetAlpha - current) * Math.min(1, dt * 10);
-      this.roofAlpha.set(b.id, next);
-
-      if (next < 0.05) continue;
-
-      const x0 = b.bounds.x * tileSize;
-      const y0 = b.bounds.y * tileSize;
-      const x1 = (b.bounds.x + b.bounds.w) * tileSize;
-      const y1 = (b.bounds.y + b.bounds.h) * tileSize;
-      const roofHeight = 32;
-
-      const c0 = worldToScreen({ x: x0, y: y0 }, this.camera, this.viewW, this.viewH, this.zoom);
-      const c1 = worldToScreen({ x: x1, y: y0 }, this.camera, this.viewW, this.viewH, this.zoom);
-      const c2 = worldToScreen({ x: x1, y: y1 }, this.camera, this.viewW, this.viewH, this.zoom);
-      const c3 = worldToScreen({ x: x0, y: y1 }, this.camera, this.viewW, this.viewH, this.zoom);
-      const r0 = { x: c0.x, y: c0.y - roofHeight };
-      const r1 = { x: c1.x, y: c1.y - roofHeight };
-      const r2 = { x: c2.x, y: c2.y - roofHeight };
-      const r3 = { x: c3.x, y: c3.y - roofHeight };
-      const ridge = {
-        x: (r0.x + r2.x) * 0.5,
-        y: (r0.y + r2.y) * 0.5 - 18,
-      };
-
-      ctx.save();
-      ctx.globalAlpha = next;
-
-      // Subtle sketchy rough.js roof surface with deterministic seed
-      this.rc.polygon(
-        [
-          [r0.x, r0.y],
-          [r1.x, r1.y],
-          [r2.x, r2.y],
-          [r3.x, r3.y],
-        ],
-        {
-          seed: hashString(b.id),
-          fill: b.roofColor,
-          fillStyle: 'hachure',
-          hachureAngle: -32,
-          hachureGap: 10,
-          stroke: '#111111',
-          strokeWidth: 3,
-          roughness: 1.2,
-        },
-      );
-
-      // Pitched comic facets
-      drawPolygon(ctx, [r0, r1, ridge], b.roofColor, '#111111', 2.4);
-      drawPolygon(ctx, [r1, r2, ridge], 'rgba(0,0,0,0.16)', '#111111', 2.4);
-      drawPolygon(ctx, [r2, r3, ridge], 'rgba(0,0,0,0.28)', '#111111', 2.4);
-      drawPolygon(ctx, [r3, r0, ridge], 'rgba(255,255,255,0.12)', '#111111', 2.4);
-
-      // Building nameplate on clean high-contrast comic pill
-      const bLabel = b.name.toUpperCase();
-      ctx.font = '900 12px "Impact", "Arial Black", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const pillW = ctx.measureText(bLabel).width + 14;
-      const pillH = 20;
-      const pillX = ridge.x - pillW * 0.5;
-      const pillY = ridge.y - pillH * 0.5;
-      ctx.fillStyle = '#fff8dc';
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.roundRect(pillX, pillY, pillW, pillH, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#111111';
-      ctx.fillText(bLabel, ridge.x, ridge.y + 0.5);
-      ctx.textBaseline = 'alphabetic';
-
-      ctx.restore();
-    }
   }
 
   private drawBlackHole(bh: BlackHoleField, time: number): void {
     const ctx = this.ctx;
     const sc = worldToScreen(bh.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const scaleBoost = 1 + (bh.level - 1) * 0.14;
+    const scaleBoost = 1 + (bh.level - 1) * 0.12;
     const rx = bh.radius * this.zoom * scaleBoost;
     const ry = rx * 0.5;
 
     ctx.save();
-    // Outer gravity aura
-    const grad = ctx.createRadialGradient(sc.x, sc.y, rx * 0.08, sc.x, sc.y, rx);
-    grad.addColorStop(0, 'rgba(10, 0, 20, 0.92)');
-    grad.addColorStop(0.45, 'rgba(108, 60, 179, 0.58)');
-    grad.addColorStop(0.8, 'rgba(0, 180, 216, 0.25)');
-    grad.addColorStop(1, 'rgba(0, 180, 216, 0)');
+    // Deep gravitational well shadow
+    const grad = ctx.createRadialGradient(sc.x, sc.y, rx * 0.06, sc.x, sc.y, rx);
+    grad.addColorStop(0, 'rgba(4, 2, 10, 0.96)');
+    grad.addColorStop(0.38, 'rgba(58, 24, 96, 0.62)');
+    grad.addColorStop(0.75, 'rgba(34, 22, 62, 0.28)');
+    grad.addColorStop(1, 'rgba(20, 12, 40, 0)');
     ctx.beginPath();
     ctx.ellipse(sc.x, sc.y, rx, ry, 0, 0, Math.PI * 2);
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Concentric swirling ink rings
-    const rings = Math.min(6, 3 + bh.level);
+    // Accretion swirl rings
+    const rings = Math.min(5, 3 + Math.floor(bh.level * 0.6));
     for (let i = 1; i <= rings; i++) {
       const f = i / rings;
-      const rot = time * (2.6 - f * 1.1) * (i % 2 === 0 ? 1 : -1);
+      const rot = time * (2.2 - f * 0.9) * (i % 2 === 0 ? 1 : -1);
       ctx.save();
       ctx.translate(sc.x, sc.y);
       ctx.scale(1, 0.5);
       ctx.rotate(rot);
       ctx.beginPath();
-      ctx.arc(0, 0, rx * f, 0, Math.PI * 1.55);
-      ctx.lineWidth = i === 1 ? 3.5 : 2.5;
-      ctx.strokeStyle = i % 2 === 0 ? '#00f5d4' : '#9b5de5';
+      ctx.arc(0, 0, rx * f, 0, Math.PI * 1.4);
+      ctx.lineWidth = i === 1 ? 2.6 : 1.6;
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(130, 88, 214, 0.72)' : 'rgba(92, 178, 206, 0.52)';
       ctx.stroke();
       ctx.restore();
     }
 
-    // Inward pull streaks
+    // Event horizon distortion lines pulled inward
     for (let i = 0; i < 8; i++) {
-      const angle = (i * Math.PI) / 4 + time * 1.8;
-      const p0 = 0.92 - ((time * 1.4 + i * 0.13) % 0.65);
-      const p1 = Math.max(0.18, p0 - 0.16);
+      const a = (i * Math.PI) / 4 + time * 1.3;
+      const p0 = 0.9 - ((time * 1.2 + i * 0.14) % 0.62);
+      const p1 = Math.max(0.18, p0 - 0.18);
       ctx.beginPath();
-      ctx.moveTo(sc.x + Math.cos(angle) * rx * p0, sc.y + Math.sin(angle) * ry * p0);
-      ctx.lineTo(sc.x + Math.cos(angle) * rx * p1, sc.y + Math.sin(angle) * ry * p1);
-      ctx.strokeStyle = i % 2 === 0 ? '#ffffff' : '#00b4d8';
-      ctx.lineWidth = 2;
+      ctx.moveTo(sc.x + Math.cos(a) * rx * p0, sc.y + Math.sin(a) * ry * p0);
+      ctx.lineTo(sc.x + Math.cos(a) * rx * p1, sc.y + Math.sin(a) * ry * p1);
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(195, 165, 255, 0.5)' : 'rgba(110, 210, 235, 0.36)';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
     }
 
-    // Event horizon center
+    // Dark core singularity
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y, 13 * scaleBoost * 0.85, 7 * scaleBoost * 0.85, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#09030f';
+    ctx.ellipse(sc.x, sc.y, 12 * scaleBoost * this.zoom, 6 * scaleBoost * this.zoom, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#050208';
     ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#ffd43b';
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(162, 118, 240, 0.78)';
     ctx.stroke();
-
-    // Level tag
-    ctx.font = '900 11px "Impact", "Arial Black", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffe066';
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 3;
-    ctx.strokeText(`BN NV.${bh.level}`, sc.x, sc.y - ry * 0.35 - 10);
-    ctx.fillText(`BN NV.${bh.level}`, sc.x, sc.y - ry * 0.35 - 10);
     ctx.restore();
   }
 
   private drawThornZone(tz: ThornZone, time: number): void {
     const ctx = this.ctx;
     const sc = worldToScreen(tz.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const rx = tz.radius * this.zoom * 1.1;
+    const rx = tz.radius * this.zoom * 1.05;
     const ry = rx * 0.5;
 
     ctx.save();
+    // Soft mossy healing mist
+    const mist = ctx.createRadialGradient(sc.x, sc.y, rx * 0.12, sc.x, sc.y, rx);
+    mist.addColorStop(0, 'rgba(34, 92, 68, 0.34)');
+    mist.addColorStop(0.7, 'rgba(26, 72, 52, 0.2)');
+    mist.addColorStop(1, 'rgba(20, 56, 42, 0)');
     ctx.beginPath();
     ctx.ellipse(sc.x, sc.y, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(42, 157, 143, 0.28)';
+    ctx.fillStyle = mist;
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#1b4332';
-    ctx.setLineDash([8, 5]);
-    ctx.stroke();
-    ctx.setLineDash([]);
 
-    // Spiky comic thorns around the rim
-    const spikes = 12;
-    for (let i = 0; i < spikes; i++) {
-      const a = (i * Math.PI * 2) / spikes + time * 0.25;
-      const sx = sc.x + Math.cos(a) * rx * 0.92;
-      const sy = sc.y + Math.sin(a) * ry * 0.92;
-      ctx.beginPath();
-      ctx.moveTo(sx - 4, sy + 2);
-      ctx.lineTo(sx, sy - 9 - (i % 2) * 3);
-      ctx.lineTo(sx + 4, sy + 2);
-      ctx.closePath();
-      ctx.fillStyle = '#52b788';
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#111111';
-      ctx.stroke();
+    // Organic dark root/thorn rim
+    ctx.strokeStyle = 'rgba(42, 86, 56, 0.72)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const wobble = 0.94 + Math.sin(a * 5 + time * 1.2) * 0.05;
+      const px = sc.x + Math.cos(a) * rx * wobble;
+      const py = sc.y + Math.sin(a) * ry * wobble;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
     }
+    ctx.closePath();
+    ctx.stroke();
 
-    // Drifting healing plus icons
-    ctx.font = '900 14px "Arial Black", sans-serif';
-    ctx.textAlign = 'center';
-    for (let i = 0; i < 4; i++) {
-      const t = (time * 0.9 + i * 0.45) % 1;
-      const px = sc.x + Math.sin(i * 2.2 + time) * rx * 0.55;
-      const py = sc.y + Math.cos(i * 1.7) * ry * 0.45 - t * 26;
-      ctx.globalAlpha = 1 - t;
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 3;
-      ctx.strokeText('+', px, py);
-      ctx.fillStyle = '#80ed99';
-      ctx.fillText('+', px, py);
+    // Subtle dark thorns emerging along the perimeter
+    for (let i = 0; i < 12; i++) {
+      const a = (i * Math.PI * 2) / 12 + time * 0.15;
+      const bx = sc.x + Math.cos(a) * rx * 0.92;
+      const by = sc.y + Math.sin(a) * ry * 0.92;
+      ctx.beginPath();
+      ctx.moveTo(bx - 3 * this.zoom, by + 1 * this.zoom);
+      ctx.lineTo(bx, by - (8 + (i % 2) * 4) * this.zoom);
+      ctx.lineTo(bx + 3 * this.zoom, by + 1 * this.zoom);
+      ctx.closePath();
+      ctx.fillStyle = '#315e40';
+      ctx.fill();
     }
     ctx.restore();
   }
@@ -698,85 +1447,132 @@ export class ComicRenderer {
   private drawOreNode(node: OreNode): void {
     const ctx = this.ctx;
     const sc = worldToScreen(node.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const color = ORE_COLORS[node.rarity] ?? '#9aa0a6';
+    const veinColor = ORE_COLORS[node.rarity] ?? '#9aa0a6';
+    const s = this.zoom;
 
     ctx.save();
-    // Base rock shadow
+    // Ground contact shadow
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y + 2, 16, 8, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.ellipse(sc.x + 3 * s, sc.y + 3 * s, 17 * s, 8.5 * s, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(6, 8, 10, 0.44)';
     ctx.fill();
 
-    // Rarity crystal diamond
-    drawPolygon(
+    // Realistic dark mineral boulder facets
+    drawQuad(
       ctx,
       [
-        { x: sc.x, y: sc.y - 26 },
-        { x: sc.x + 13, y: sc.y - 10 },
-        { x: sc.x + 8, y: sc.y + 2 },
-        { x: sc.x - 8, y: sc.y + 2 },
-        { x: sc.x - 13, y: sc.y - 10 },
+        { x: sc.x - 14 * s, y: sc.y + 2 * s },
+        { x: sc.x - 12 * s, y: sc.y - 12 * s },
+        { x: sc.x - 2 * s, y: sc.y - 19 * s },
+        { x: sc.x + 2 * s, y: sc.y - 4 * s },
       ],
-      color,
-      '#111111',
-      2.5,
+      '#464a4f',
+      '#1d2024',
+      1,
     );
-
-    // Highlight facet
-    drawPolygon(
+    drawQuad(
       ctx,
       [
-        { x: sc.x, y: sc.y - 26 },
-        { x: sc.x + 5, y: sc.y - 10 },
-        { x: sc.x - 4, y: sc.y - 8 },
+        { x: sc.x + 2 * s, y: sc.y - 4 * s },
+        { x: sc.x - 2 * s, y: sc.y - 19 * s },
+        { x: sc.x + 11 * s, y: sc.y - 14 * s },
+        { x: sc.x + 14 * s, y: sc.y + 1 * s },
       ],
-      'rgba(255,255,255,0.5)',
+      '#32363b',
+      '#1d2024',
+      1,
+    );
+    drawQuad(
+      ctx,
+      [
+        { x: sc.x - 14 * s, y: sc.y + 2 * s },
+        { x: sc.x + 2 * s, y: sc.y - 4 * s },
+        { x: sc.x + 14 * s, y: sc.y + 1 * s },
+        { x: sc.x + 1 * s, y: sc.y + 6 * s },
+      ],
+      '#282b2f',
+      '#181a1e',
+      0.9,
     );
 
-    // HP bar if damaged
+    // Metallic/crystalline ore veins colored by rarity
+    ctx.fillStyle = veinColor;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(sc.x - 7 * s, sc.y - 9 * s);
+    ctx.lineTo(sc.x - 1 * s, sc.y - 15 * s);
+    ctx.lineTo(sc.x + 3 * s, sc.y - 8 * s);
+    ctx.lineTo(sc.x - 3 * s, sc.y - 4 * s);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(sc.x + 4 * s, sc.y - 5 * s);
+    ctx.lineTo(sc.x + 9 * s, sc.y - 10 * s);
+    ctx.lineTo(sc.x + 10 * s, sc.y - 3 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // Discreet HP bar when mined/damaged
     if (node.hp < node.maxHp) {
       const ratio = Math.max(0, node.hp / node.maxHp);
-      ctx.fillStyle = '#111111';
-      ctx.fillRect(sc.x - 16, sc.y - 36, 32, 6);
-      ctx.fillStyle = color;
-      ctx.fillRect(sc.x - 15, sc.y - 35, 30 * ratio, 4);
+      ctx.fillStyle = 'rgba(10, 12, 16, 0.82)';
+      ctx.fillRect(sc.x - 14 * s, sc.y - 26 * s, 28 * s, 4 * s);
+      ctx.fillStyle = veinColor;
+      ctx.fillRect(sc.x - 13 * s, sc.y - 25 * s, 26 * ratio * s, 2 * s);
     }
     ctx.restore();
   }
 
-  private drawLoot(loot: WorldLoot, time: number, showLabel = true): void {
+  private drawLoot(loot: WorldLoot, time: number, showLabel: boolean): void {
     const ctx = this.ctx;
     const sc = worldToScreen(loot.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const bob = Math.sin(time * 4 + loot.pos.x * 0.1) * 3;
-    const color = ORE_COLORS[loot.item.rarity] ?? '#ffd43b';
+    const s = this.zoom;
+    const pulse = 0.72 + Math.sin(time * 3.5 + loot.pos.x * 0.08) * 0.28;
+    const rarityColor = ORE_COLORS[loot.item.rarity] ?? '#c9b458';
 
     ctx.save();
+    // Subtle ground highlight halo
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y + 2, 10, 5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.ellipse(sc.x, sc.y + 1 * s, 11 * s, 5.5 * s, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(8, 10, 12, 0.45)';
     ctx.fill();
-
-    ctx.fillStyle = color;
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.rect(sc.x - 8, sc.y - 16 + bob, 16, 14);
-    ctx.fill();
+    ctx.strokeStyle = rarityColor;
+    ctx.globalAlpha = 0.35 * pulse;
+    ctx.lineWidth = 1.4 * s;
     ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // Compact tactical supply crate / gear icon
+    ctx.fillStyle = '#383d42';
+    ctx.strokeStyle = '#15181c';
+    ctx.lineWidth = 1;
+    ctx.fillRect(sc.x - 7 * s, sc.y - 9 * s, 14 * s, 9 * s);
+    ctx.strokeRect(sc.x - 7 * s, sc.y - 9 * s, 14 * s, 9 * s);
+
+    // Lid highlight colored subtly by rarity
+    ctx.fillStyle = rarityColor;
+    ctx.fillRect(sc.x - 7 * s, sc.y - 11 * s, 14 * s, 3 * s);
+    ctx.strokeRect(sc.x - 7 * s, sc.y - 11 * s, 14 * s, 3 * s);
 
     if (showLabel) {
-      // Full clean label pill
       const label = loot.item.name;
-      ctx.font = '800 10px "Trebuchet MS", sans-serif';
+      ctx.font = `600 ${Math.max(8, Math.round(9.5 * s))}px "Segoe UI", "Inter", sans-serif`;
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       const w = ctx.measureText(label).width + 10;
-      ctx.fillStyle = '#fff8e6';
-      ctx.fillRect(sc.x - w * 0.5, sc.y - 32 + bob, w, 13);
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(sc.x - w * 0.5, sc.y - 32 + bob, w, 13);
-      ctx.fillStyle = '#111111';
-      ctx.fillText(label, sc.x, sc.y - 22 + bob);
+      const ly = sc.y - 22 * s;
+      ctx.fillStyle = 'rgba(12, 16, 20, 0.84)';
+      ctx.strokeStyle = 'rgba(180, 190, 200, 0.32)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.roundRect(sc.x - w * 0.5, ly - 7, w, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#dce4eb';
+      ctx.fillText(label, sc.x, ly + 0.5);
+      ctx.textBaseline = 'alphabetic';
     }
     ctx.restore();
   }
@@ -784,321 +1580,125 @@ export class ComicRenderer {
   private drawTurret(t: TurretEntity): void {
     const ctx = this.ctx;
     const sc = worldToScreen(t.pos, this.camera, this.viewW, this.viewH, this.zoom);
+    const s = this.zoom;
+
     ctx.save();
-    // Tripod base
+    // Contact shadow
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y, 14, 7, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#3d405b';
+    ctx.ellipse(sc.x + 2 * s, sc.y + 2 * s, 13 * s, 6.5 * s, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(6, 8, 10, 0.48)';
     ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#111111';
+
+    // Steel tripod legs
+    ctx.strokeStyle = '#2c3238';
+    ctx.lineWidth = Math.max(1.5, 2.2 * s);
+    ctx.beginPath();
+    ctx.moveTo(sc.x - 9 * s, sc.y + 2 * s);
+    ctx.lineTo(sc.x, sc.y - 12 * s);
+    ctx.lineTo(sc.x + 9 * s, sc.y + 2 * s);
     ctx.stroke();
 
-    // Turret body
-    ctx.fillStyle = '#e07a5f';
-    ctx.fillRect(sc.x - 9, sc.y - 20, 18, 15);
-    ctx.strokeRect(sc.x - 9, sc.y - 20, 18, 15);
+    // Armored gun housing (olive-steel)
+    ctx.fillStyle = '#48524a';
+    ctx.strokeStyle = '#181c1a';
+    ctx.lineWidth = 1;
+    ctx.fillRect(sc.x - 8 * s, sc.y - 21 * s, 16 * s, 11 * s);
+    ctx.strokeRect(sc.x - 8 * s, sc.y - 21 * s, 16 * s, 11 * s);
 
     // Barrel
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(sc.x + 6, sc.y - 16, 12, 5);
+    ctx.fillStyle = '#23272b';
+    ctx.fillRect(sc.x + 6 * s, sc.y - 17 * s, 11 * s, 3.5 * s);
 
-    // HP bar
-    const ratio = Math.max(0, t.hp / t.maxHp);
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(sc.x - 14, sc.y - 29, 28, 5);
-    ctx.fillStyle = '#ffd43b';
-    ctx.fillRect(sc.x - 13, sc.y - 28, 26 * ratio, 3);
+    // Subtle targeting LED
+    ctx.fillStyle = '#cc523b';
+    ctx.beginPath();
+    ctx.arc(sc.x - 4 * s, sc.y - 17 * s, 1.8 * s, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (t.hp < t.maxHp) {
+      const ratio = Math.max(0, t.hp / t.maxHp);
+      ctx.fillStyle = 'rgba(10, 12, 16, 0.8)';
+      ctx.fillRect(sc.x - 12 * s, sc.y - 27 * s, 24 * s, 3.5 * s);
+      ctx.fillStyle = '#b8862d';
+      ctx.fillRect(sc.x - 11 * s, sc.y - 26 * s, 22 * ratio * s, 1.5 * s);
+    }
     ctx.restore();
   }
 
   private drawExtractor(ex: ExtractorEntity, time: number): void {
     const ctx = this.ctx;
     const sc = worldToScreen(ex.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const drillBob = Math.sin(time * 18) * 2;
-    const oreColor = ORE_COLORS[ex.oreRarity] ?? '#ffca28';
+    const s = this.zoom;
+    const drillBob = Math.sin(time * 22) * 1.6 * s;
+    const oreColor = ORE_COLORS[ex.oreRarity] ?? '#b8944a';
 
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y + 1, 15, 7.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#2b2d42';
+    ctx.ellipse(sc.x, sc.y + 1 * s, 14 * s, 7 * s, 0, 0, Math.PI * 2);
+    ctx.fillStyle = '#252a30';
     ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#111111';
+    ctx.strokeStyle = '#12161a';
+    ctx.lineWidth = 1.2;
     ctx.stroke();
 
+    // Industrial steel rig frame
+    ctx.fillStyle = '#4e555c';
+    ctx.fillRect(sc.x - 9 * s, sc.y - 22 * s + drillBob, 18 * s, 18 * s);
+    ctx.strokeRect(sc.x - 9 * s, sc.y - 22 * s + drillBob, 18 * s, 18 * s);
+
+    // Rarity stripe indicator
     ctx.fillStyle = oreColor;
-    ctx.fillRect(sc.x - 10, sc.y - 24 + drillBob, 20, 20);
-    ctx.strokeRect(sc.x - 10, sc.y - 24 + drillBob, 20, 20);
+    ctx.fillRect(sc.x - 8 * s, sc.y - 16 * s + drillBob, 16 * s, 4 * s);
 
-    ctx.font = '900 10px "Impact", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#111111';
-    ctx.fillText('$', sc.x, sc.y - 10 + drillBob);
+    // Drill shaft
+    ctx.fillStyle = '#2c3036';
+    ctx.fillRect(sc.x - 2.5 * s, sc.y - 4 * s, 5 * s, 5 * s);
     ctx.restore();
   }
 
-  private drawSurvivor(s: SurvivorState, time: number): void {
+  private drawProjectile(p: GameState['projectiles'][number]): void {
     const ctx = this.ctx;
-    const sc = worldToScreen(s.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const bootsActive = s.abilities.magnetic_boots.active;
+    const sc = worldToScreen(p.pos, this.camera, this.viewW, this.viewH, this.zoom);
+    const s = this.zoom;
+    const vx = p.vel.x - p.vel.y;
+    const vy = (p.vel.x + p.vel.y) * 0.5;
+    const len = Math.hypot(vx, vy) || 1;
+    const dx = vx / len;
+    const dy = vy / len;
+    const tracerLen = p.fromZombie ? 8 * s : 16 * s;
 
     ctx.save();
-    if (!s.alive) {
-      ctx.globalAlpha = 0.4;
-    }
-
-    // Ground shadow
+    ctx.strokeStyle = p.fromZombie ? '#7ec850' : '#ffcf7a';
+    ctx.lineWidth = p.fromZombie ? 2.4 * s : 1.8 * s;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y + 2, 13, 6.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.32)';
-    ctx.fill();
-
-    // Magnetic boots glowing electric-blue anchor ring
-    if (bootsActive && s.alive) {
-      const pulse = 1 + Math.sin(time * 10) * 0.1;
-      ctx.beginPath();
-      ctx.ellipse(sc.x, sc.y + 2, 22 * pulse, 11 * pulse, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(sc.x, sc.y + 2, 17, 8.5, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    } else if (s.alive) {
-      // Subtle survivor identity ring
-      ctx.beginPath();
-      ctx.ellipse(sc.x, sc.y + 2, 15, 7.5, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = s.isBot ? '#ffd43b' : '#00b4d8';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
-
-    // Reduced noise radius dotted ring for stealth/crouch
-    const isStealth = s.stance === 'stealth';
-    const isCrouch = s.stance === 'crouch';
-    if (s.alive && (isStealth || isCrouch)) {
-      const rx = Math.max(18, s.noiseRadius * this.zoom * 1.15);
-      const ry = rx * 0.5;
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(sc.x, sc.y + 2, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fillStyle = isCrouch
-        ? 'rgba(217, 155, 38, 0.08)'
-        : 'rgba(0, 180, 216, 0.07)';
-      ctx.fill();
-      ctx.strokeStyle = isCrouch
-        ? 'rgba(217, 155, 38, 0.7)'
-        : 'rgba(0, 180, 216, 0.65)';
-      ctx.lineWidth = 1.8;
-      ctx.setLineDash([5, 5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.restore();
-    }
-
-    // Torso (slightly lower/more compact when crouched)
-    const torsoX = isCrouch ? sc.x - 11 : sc.x - 10;
-    const torsoY = isCrouch ? sc.y - 20 : sc.y - 26;
-    const torsoW = isCrouch ? 22 : 20;
-    const torsoH = isCrouch ? 18 : 24;
-    ctx.fillStyle = s.color;
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(torsoX, torsoY, torsoW, torsoH, 6);
-    ctx.fill();
+    ctx.moveTo(sc.x - dx * tracerLen, sc.y - 16 * s - dy * tracerLen);
+    ctx.lineTo(sc.x, sc.y - 16 * s);
     ctx.stroke();
 
-    // Head
-    const headY = isCrouch ? sc.y - 27 : sc.y - 34;
+    ctx.fillStyle = p.fromZombie ? '#b8f26a' : '#fff3d4';
     ctx.beginPath();
-    ctx.arc(sc.x, headY, 9.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffe5c4';
+    ctx.arc(sc.x, sc.y - 16 * s, (p.fromZombie ? 2.8 : 2.1) * s, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
-
-    // Weapon indicator oriented toward facing direction
-    const fx = s.facing.x - s.facing.y;
-    const fy = (s.facing.x + s.facing.y) * 0.5;
-    const flen = Math.hypot(fx, fy) || 1;
-    const dx = fx / flen;
-    const dy = fy / flen;
-    const weaponId = s.equipped.weapon?.id;
-    const weaponBaseY = isCrouch ? sc.y - 12 : sc.y - 17;
-    ctx.strokeStyle = weaponId === 'espada_longa' ? '#e9ecef' : '#222222';
-    ctx.lineWidth = weaponId === 'espada_longa' ? 4 : 5;
-    ctx.beginPath();
-    ctx.moveTo(sc.x + dx * 6, weaponBaseY + dy * 4);
-    ctx.lineTo(
-      sc.x + dx * (weaponId === 'espada_longa' ? 28 : 22),
-      weaponBaseY + dy * (weaponId === 'espada_longa' ? 22 : 16),
-    );
-    ctx.stroke();
-
-    // HP bar above head
-    const hpBarY = isCrouch ? sc.y - 47 : sc.y - 54;
-    const hpRatio = Math.max(0, Math.min(1, s.hp / Math.max(1, s.maxHp)));
-    ctx.fillStyle = '#111111';
-    ctx.fillRect(sc.x - 18, hpBarY, 36, 7);
-    ctx.fillStyle = hpRatio > 0.45 ? '#2a9d8f' : '#e63946';
-    ctx.fillRect(sc.x - 17, hpBarY + 1, 34 * hpRatio, 5);
-
-    // Name tag
-    const nameY = hpBarY - 5;
-    ctx.font = '900 10px "Trebuchet MS", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = '#111111';
-    ctx.strokeText(s.name, sc.x, nameY);
-    ctx.fillStyle = s.isBot ? '#ffd43b' : '#ffffff';
-    ctx.fillText(s.name, sc.x, nameY);
-
-    // Compact stance pill above nameplate when stealth/crouch is active
-    if (s.alive && (isStealth || isCrouch)) {
-      const tag = isCrouch ? 'AGACHADO' : 'STEALTH';
-      ctx.font = '900 9px "Trebuchet MS", sans-serif';
-      const padX = 5;
-      const tagW = ctx.measureText(tag).width + padX * 2;
-      const tagH = 13;
-      const tagX = sc.x - tagW * 0.5;
-      const tagY = nameY - 22;
-      ctx.fillStyle = isCrouch ? '#ffe08a' : '#caf0f8';
-      ctx.strokeStyle = '#111111';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.roundRect(tagX, tagY, tagW, tagH, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#111111';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(tag, sc.x, tagY + tagH * 0.5 + 0.5);
-      ctx.textBaseline = 'alphabetic';
-    }
-
-    ctx.restore();
-  }
-
-  private drawZombie(z: ZombieState, time: number): void {
-    const ctx = this.ctx;
-    const sc = worldToScreen(z.pos, this.camera, this.viewW, this.viewH, this.zoom);
-    const wobble = Math.sin(time * (z.kind === 'runner' ? 14 : 7) + z.pos.x) * 2;
-    const scale =
-      z.kind === 'brute'
-        ? 1.38
-        : z.kind === 'anchored_mutant'
-          ? 1.25
-          : z.kind === 'runner'
-            ? 0.9
-            : 1;
-
-    ctx.save();
-    // Shadow
-    ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y + 2, 11 * scale, 5.5 * scale, 0, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0,0,0,0.3)';
-    ctx.fill();
-
-    // Anchored mutant metal tether ring
-    if (z.kind === 'anchored_mutant') {
-      ctx.beginPath();
-      ctx.ellipse(sc.x, sc.y + 2, 18, 9, 0, 0, Math.PI * 2);
-      ctx.strokeStyle = '#ffd43b';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-    }
-
-    // Body silhouette distinct per zombie kind
-    ctx.fillStyle = z.color;
-    ctx.strokeStyle = z.slowTimer > 0 ? '#52b788' : '#111111';
-    ctx.lineWidth = 2.6;
-
-    if (z.kind === 'brute') {
-      ctx.beginPath();
-      ctx.roundRect(
-        sc.x - 14 * scale * 0.85,
-        sc.y - 30 * scale + wobble,
-        28 * scale * 0.85,
-        28 * scale,
-        7,
-      );
-      ctx.fill();
-      ctx.stroke();
-    } else if (z.kind === 'spitter') {
-      ctx.beginPath();
-      ctx.arc(sc.x, sc.y - 16 + wobble, 12, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else {
-      ctx.beginPath();
-      ctx.roundRect(
-        sc.x - 9 * scale,
-        sc.y - 24 * scale + wobble,
-        18 * scale,
-        22 * scale,
-        5,
-      );
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Head
-    ctx.beginPath();
-    ctx.arc(sc.x, sc.y - 28 * scale + wobble, 7.5 * scale, 0, Math.PI * 2);
-    ctx.fillStyle = z.kind === 'spitter' ? '#aaff00' : z.color;
-    ctx.fill();
-    ctx.stroke();
-
-    // Menacing eyes
-    ctx.fillStyle = '#ffea00';
-    ctx.fillRect(sc.x - 4, sc.y - 30 * scale + wobble, 2.5, 2.5);
-    ctx.fillRect(sc.x + 1.5, sc.y - 30 * scale + wobble, 2.5, 2.5);
-
-    // HP bar
-    if (z.hp < z.maxHp) {
-      const r = Math.max(0, z.hp / z.maxHp);
-      ctx.fillStyle = '#111111';
-      ctx.fillRect(sc.x - 14, sc.y - 42 * scale, 28, 5);
-      ctx.fillStyle = '#e63946';
-      ctx.fillRect(sc.x - 13, sc.y - 41 * scale, 26 * r, 3);
-    }
     ctx.restore();
   }
 
   private drawAimReticle(aimWorld: Vec2): void {
     const ctx = this.ctx;
     const sc = worldToScreen(aimWorld, this.camera, this.viewW, this.viewH, this.zoom);
+    const s = this.zoom;
     ctx.save();
-    ctx.strokeStyle = 'rgba(230, 57, 70, 0.85)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(205, 84, 72, 0.72)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.ellipse(sc.x, sc.y, 12, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(sc.x, sc.y, 10 * s, 5 * s, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(sc.x - 16, sc.y);
-    ctx.lineTo(sc.x + 16, sc.y);
-    ctx.moveTo(sc.x, sc.y - 9);
-    ctx.lineTo(sc.x, sc.y + 9);
+    ctx.moveTo(sc.x - 14 * s, sc.y);
+    ctx.lineTo(sc.x + 14 * s, sc.y);
+    ctx.moveTo(sc.x, sc.y - 7 * s);
+    ctx.lineTo(sc.x, sc.y + 7 * s);
     ctx.stroke();
     ctx.restore();
-  }
-
-  private drawNightVignette(time: number): void {
-    const ctx = this.ctx;
-    const pulse = 0.42 + Math.sin(time * 1.5) * 0.04;
-    const grad = ctx.createRadialGradient(
-      this.viewW * 0.5,
-      this.viewH * 0.5,
-      Math.min(this.viewW, this.viewH) * 0.25,
-      this.viewW * 0.5,
-      this.viewH * 0.5,
-      Math.max(this.viewW, this.viewH) * 0.72,
-    );
-    grad.addColorStop(0, 'rgba(15, 10, 32, 0)');
-    grad.addColorStop(1, `rgba(15, 10, 32, ${pulse})`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, this.viewW, this.viewH);
   }
 }
