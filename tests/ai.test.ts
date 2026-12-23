@@ -8,13 +8,15 @@ import {
   sanitizePromptInput,
   type LlmProvider,
 } from '../src/ai';
-import type {
-  AbilityId,
-  AbilityState,
-  ComicCoverData,
-  GameState,
-  IssueSummary,
-  SurvivorState,
+import {
+  DEFAULT_PLAYER_APPEARANCE,
+  MAX_INVENTORY_SLOTS,
+  type AbilityId,
+  type AbilityState,
+  type ComicCoverData,
+  type GameState,
+  type IssueSummary,
+  type SurvivorState,
 } from '../src/engine/types';
 
 function makeAbilities(): Record<AbilityId, AbilityState> {
@@ -51,6 +53,12 @@ function makeSurvivor(overrides: Partial<SurvivorState> & { id: string }): Survi
     stance: 'normal',
     noiseRadius: 200,
     stepDistanceAcc: 0,
+    appearance: { ...DEFAULT_PLAYER_APPEARANCE },
+    background: 'civil',
+    primaryVocation: null,
+    secondaryVocation: null,
+    speedBuffTimer: 0,
+    maxInventorySlots: MAX_INVENTORY_SLOTS,
     ...overrides,
   };
 }

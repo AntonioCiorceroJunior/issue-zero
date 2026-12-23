@@ -1,83 +1,141 @@
-# GDD — Issue Zero (v0.1)
+# GDD — Issue Zero
 
-> Documento base de design do projeto **Issue Zero**, alinhado para o início do desenvolvimento.
+> **Versão:** 1.0 (Fase 1 — Contratos Congelados)  
+> **Gênero:** Survival Horror Isométrico 2.5D / Action RPG Tático  
+> **Referências:** *Project Zomboid* × *Graphic Novel* sombria (HQ numerada)  
+> **Motor:** Simulação TypeScript pura e determinística (`src/engine/*`), renderização Canvas 2D isométrica + HUD tático
 
-## 1. Conceito & Identidade
+---
 
-- **Gênero:** Ação / sobrevivência cooperativa isométrica **2.5D** com progressão orgânica *zero-to-hero* e economia de risco-recompensa.
-- **Fantasia central:** Uma **HQ jogável** em 2.5D isométrico. A câmera, a leitura espacial e a exploração urbana remetem a *Project Zomboid*, combinadas ao traço, paleta de cores, quadros e onomatopeias de histórias em quadrinhos.
-- **Diretriz de áudio:** Sem fala gravada, TTS, narração ou vozes. Apenas música instrumental, SFX, ambientes não vocais e balões/onomatopeias em texto estilo HQ.
+## 1. Visão & Fantasia
 
-## 2. Progressão Zero-to-Hero (Sem Classe Fixa)
+**Issue Zero** coloca o jogador dentro de uma revista em quadrinhos viva e sombria. Cada partida é uma **Edição numerada** onde você começa como um **civil comum** — vulnerável, desarmado e improvisando com o que encontra no bairro — e evolui organicamente até se tornar um **especialista tático** capaz de conter hordas, forjar equipamentos e extrair com lucro.
 
-Todos os jogadores começam **iguais, lentos e frágeis**. Não existe tela de seleção de classe: o "herói" nasce organicamente daquilo que o jogador encontra, lê, equipa e usa durante a partida.
+- **Estética:** Bairro pós-colapso em perspectiva isométrica 2.5D com iluminação dinâmica de Dia/Noite, alto contraste, onomatopeias de HQ flutuantes e capas de edição geradas ao final de cada ciclo.
+- **Fantasia Central:** "De civil assustado na Edição #1 a lenda especializada da zona de quarentena."
+- **Loop Principal:** Explorar prédios temáticos de dia → Coletar loot, minérios e conhecimento → Forjar/equipar/trocar com o Parceiro de Campo → Sobreviver à horda da Noite → Decidir entre **Extrair** (garantir créditos) ou **Virar a Página** (multiplicador de risco `2x / 3x / 5x`).
 
-- **Livros & Conhecimento:** ler um **Livro de Física I** desbloqueia e inicia a evolução de habilidades de física; outros livros e tomos abrem caminhos distintos.
-- **Equipamentos & Sinergias de Build:** itens como **Capa de Mago** + **Anel de Magia** habilitam e amplificam repertório mágico.
-- **Armas & Maestria por Uso:** armas como **M4A4** ou **Espada Longa** evoluem sua maestria conforme o uso real em combate.
-- **Atributos com Dinheiro:** atributos base podem ser melhorados investindo o dinheiro obtido na exploração, na mineração e no fechamento das fases.
+---
 
-## 3. Sinergias Sistêmicas & Counterplay
+## 2. Fluxo de Telas
 
-As habilidades interagem fisicamente entre si — tanto com inimigos quanto com aliados — criando oportunidades de combinação e resposta tática:
+```mermaid
+flowchart LR
+    A["Menu Principal\n(sobre o bairro vivo)"] --> B["Criação & Customização\n(aparência + 5 antecedentes)"]
+    B --> C["Prólogo — Edição #0\n(3 painéis HQ)"]
+    C --> D["Gameplay\n(Dia / Noite / Extração / Capa)"]
+    D --> E["Pause (ESC)\n+ Save Local (localStorage)"]
+    E --> D
+```
 
-- **Exemplo-âncora (Físico vs. Engenheiro):**
-  - **Físico — Buraco Negro (escalável):** puxa zumbis **e** aliados na área de efeito, criando alto poder de agrupamento e risco real para a equipe.
-  - **Engenheiro — Bota Magnética (escalável):** ancora o usuário/time ao solo, neutralizando ou mitigando o puxão do Buraco Negro para transformar o risco em combo dominante.
-- **Magia / Druida:** cura, espinhos com lentidão (*slow*), fogo e gelo (interações de controle e dano elemental).
-- **Controle de Tempo:** manipulação temporal para reposicionamento, janelas de dano e suporte.
-- **Crafting com Peças Aleatórias:** montagem e melhoria de equipamentos a partir de peças encontradas durante a exploração urbana.
+1. **Menu Principal:** Renderizado diretamente sobre o bairro isométrico vivo (câmera ambiente), sem telas estáticas frias.
+2. **Criação & Customização de Sobrevivente:** Nome, cores de aparência (`skinColor`, `hairColor`, `jacketColor`, `pantsColor`, `packColor`) e escolha de 1 dos 5 **Antecedentes Iniciais** (`BackgroundId`).
+3. **Prólogo *Edição #0*:** Sequência narrativa curta em 3 painéis de quadrinhos estabelecendo o incidente e a chegada ao bairro.
+4. **Gameplay:** Ciclo contínuo **Dia** (exploração, mineração, craft, preparo) → **Noite** (defesa contra ondas dirigidas) → **Intermissão / Extração** → **Capa da Edição** (resumo HQ com MVP e gancho para a próxima página).
+5. **Pause (`ESC`) + Save Local:** Pausa determinística da simulação com persistência via `localStorage`.
 
-## 4. Loop de Partida ("Edição de Quadrinho")
+---
 
-Cada fase funciona como uma página/edição da HQ, dividida em ciclos claros:
+## 3. Regras de Vocação Exclusiva (Anti-"tudo ao mesmo tempo")
 
-### 4.1. Exploração / Dia
-- Entrar em casas, prédios e estabelecimentos em cidades variadas (prédios, casas, bairro rico).
-- Coletar **dinheiro**, **minérios** (comum, incomum, raro, super raro, ultra raro) e **peças de armas**.
-- Instalar **extratores** e **defesas** para preparar o terreno antes do anoitecer.
+Para evitar builds genéricas onde um único sobrevivente faz tudo, o sistema impõe **especialização real**:
 
-### 4.2. Noite / Horda
-- Segurar ondas crescentes de zumbis usando o posicionamento, as defesas construídas e as sinergias da equipe.
+| Vocação (`VocationId`) | Fantasia | Habilidades / Maestria |
+| --- | --- | --- |
+| `fisico` | Controle gravitacional | **Buraco Negro** (puxa zumbis — e aliados desatentos sem âncora!) |
+| `engenheiro` | Suporte mecânico & defesa | **Torreta Automática**, **Extrator de Minério**, **Bota Magnética** |
+| `arcanista` | Cura & controle de área | **Cura & Espinhos** (despertada ao equipar **Capa de Mago + Anel de Magia**) |
+| `vanguarda` | Combate direto & arsenal | Maestria em **M4A4 Tática** (ranged) e **Espada Longa** (melee) |
 
-### 4.3. Fechamento da Página
-- **Capa da HQ gerada dinamicamente:** ao final da fase, o jogo gera uma capa de quadrinho destacando o **MVP da fase** com pontuação por papel/função:
-  - Tanque / *frontline*
-  - Dano corpo-a-corpo
-  - Dano à distância
-  - Cura / controle de grupo
-- **Conversão em dinheiro:** os pontos conquistados são convertidos em dinheiro para progressão imediata.
-- **Loja, upgrades e economia cooperativa:** compra de melhorias e **troca de itens em tempo real** entre os jogadores.
-- **Decisão final:** **"Extrair ou Virar a Página (Dobrar / All-in)"** — garantir os ganhos ou arriscar tudo em uma próxima edição mais difícil e recompensadora.
+### Regra Estrita de Limite
+- **1 Vocação Primária** por sobrevivente: pode evoluir até **Nível 5**.
+- **1 Vocação Secundária** por sobrevivente: pode evoluir até **Nível 2**.
+- **Bloqueio de 3ª Vocação:** tentar desbloquear uma 3ª vocação é **estritamente bloqueado** pela simulação.
+- **Impacto no Gameplay:** incentiva diretamente o **co-op** e a **troca tática de itens** com o Parceiro de Campo (e com outros jogadores no Degrau 2 multiplayer).
 
-## 5. Co-op Livre (1–5 Jogadores)
+---
 
-- Jogável **solo** ou em grupos de até **5 jogadores** com total liberdade tática.
-- Formações flexíveis: a equipe pode agir unida ou se dividir (ex.: **2+2**, **3+2**, ou **5 jogadores espalhados** explorando pontos distintos da cidade).
-- Inventário compartilhável com **transferência de itens em tempo real** entre jogadores.
+## 4. Antecedentes Iniciais (`BackgroundId`)
 
-## 6. Roadmap Oficial em 6 Degraus
+Cada sobrevivente escolhe um passado equilibrado na criação de personagem:
 
-1. **Degrau 1 — Vertical Slice (*Edição #1: Bairro Residencial*):** isométrico 2.5D estilo HQ, progressão *Zero-to-Hero* sem classe fixa, ciclo Dia/Noite, sinergia **Buraco Negro vs. Bota Magnética**, M4A4/Espada/Druida e primeira **Capa da HQ**.
-2. **Degrau 2 — Co-op Online (1–5 Jogadores) & IA Tática:** servidor autoritativo (`Colyseus`), salas por link, grupos divididos pela cidade (ex.: 2+2, 3+2, 5 espalhados), troca de itens em tempo real e **Diretor de Apocalipse** adaptativo.
-3. **Degrau 3 — Expansão de Cidades, Árvores & Editor-Chefe de HQ (LLM):** novos distritos (Prédios/Centro, Bairro Rico, Industrial), todas as árvores (Física + Controle de Tempo, Magia/Druida, Engenharia, Conjurador, Arco, Espada, Armas), crafting com peças aleatórias e **Editor-Chefe de HQ** com LLM + fallback offline determinístico.
-4. **Degrau 4 — Base Permanente, Chefes & Álbum de HQs:** meta-progressão persistida entre runs, chefes mutantes de fim de arco com fases/statecharts, eventos de cidade e estante/álbum de HQs salvas com exportação de capas PNG/WebP.
-5. **Degrau 5 — Polimento, Balanceamento & Playtest Real:** game feel fino, áudio instrumental/SFX não-vocal completo (zero TTS/voz), simulação headless de balanceamento, orçamento de performance, internacionalização PT-BR/EN, testes de carga e rodadas de playtest.
-6. **Degrau 6 — Publicação Comercial (Steam & Web):** build PC (`Tauri` ou `Electron`), integração Steamworks (conquistas, lobbies, Cloud Save), auditoria final de licenças (`ASSET_MANIFEST.csv` + `THIRD_PARTY_NOTICES.md`), compliance LGPD/Termos, monitoramento de crashes e lançamento.
+| Antecedente (`BackgroundId`) | Perfil | Bônus Inicial Equilibrado |
+| --- | --- | --- |
+| `civil` | Comum / Flexível | Créditos iniciais extras e progressão neutra para moldar a build na partida. |
+| `paramedico` | Resgate & Triagem | Começa com `kit_medico` e maior estabilidade de sobrevivência inicial. |
+| `mecanico` | Oficina & Arsenal | Começa com `peca_arma` e vantagem para forja/equipamentos de engenharia. |
+| `cientista` | Pesquisa & Campo | Pequeno bônus de Inteligência/afinidade para estudar livros e analisar anomalias. |
+| `vigia` | Segurança & Ronda | Pequeno bônus de Agilidade/vigilância para posicionamento e combate inicial. |
 
-## IA Integrada no Jogo
+---
 
-A IA faz parte da experiência central de **Issue Zero**, combinando sistemas locais determinísticos (custo zero de API) com geração narrativa opcional em texto e visual — **sempre respeitando a diretriz permanente de áudio (zero fala/TTS)**.
+## 5. Pirâmide Real de Raridade
 
-### Degrau 1 — Diretor de Apocalipse (IA Tática Adaptativa local)
-- **Execução:** 100% local e determinística, com custo zero de API e total reprodutibilidade entre cliente e servidor autoritativo.
-- **Monitoramento em tempo real:** lê builds emergentes, equipamentos ativos (ex.: combo **Buraco Negro + Bota Magnética**) e a divisão tática do grupo pela cidade (ex.: formação **3+2** ou **5 jogadores espalhados**).
-- **Resposta dinâmica:** adapta composição das ondas de zumbis, tipos de mutantes, timing de pressão e emboscadas noturnas/urbanas para manter tensão justa e recompensar contra-jogo inteligente.
+As chances de geração de minérios e drops seguem uma distribuição de escassez real:
 
-### Degrau 1 — Editor-Chefe de HQ (LLM + Fallback Offline)
-- **Entrada:** ao final de cada página/fase, recebe um resumo estruturado (JSON) dos eventos reais da partida: **MVP da função**, abates, mortes, curas, incidentes de fogo amigo do **Buraco Negro**, loot coletado e decisões de risco.
-- **Saída (estritamente texto/visual):** gera a **manchete da edição**, o **título do herói destaque**, **balões/legendas de quadrinho** e o **gancho da próxima página** (zero voz/TTS).
-- **Resiliência obrigatória:** opera com **gerador offline determinístico como fallback obrigatório** caso a API de LLM esteja indisponível, desativada ou fora do orçamento.
+| Raridade (`OreRarity`) | Taxa | Cor de Referência | Regra Especial |
+| --- | --- | --- | --- |
+| **Comum** (`comum`) | `55%` | `#9aa0a6` | Base da economia e forja inicial |
+| **Incomum** (`incomum`) | `25%` | `#4caf50` | Equipamentos de transição e receitas intermediárias |
+| **Raro** (`raro`) | `13%` | `#29b6f6` | Armas táticas, livros e ligas condutivas |
+| **Super Raro** (`super_raro`) | `5%` | `#ab47bc` | Peças de alto impacto (ex.: Bota Magnética) |
+| **Ultra Raro** (`ultra_raro`) | `2%` | `#ffca28` | **No máximo 1 veio na Edição #1** |
 
-### Degrau 3 — Gerador de Lore & Eventos de Bairro
-- Expande a rejogabilidade urbana com **jornais rasgados**, **bilhetes encontrados nas casas** e **modificadores de cidade** coerentes com o bioma, o histórico da equipe e a escalada das edições.
+---
+
+## 6. Loot Temático & Drops de Zumbis
+
+- **Sem "anel artificial de itens" na base:** a base inicial não gera loot de graça espalhado em círculo ao redor do jogador. O sobrevivente precisa **sair e explorar**.
+- **Identidade por Prédio:** cada construção tem tabela temática de loot:
+  - **Farmácia:** consumíveis médicos (`kit_medico`, `adrenalina`).
+  - **Laboratório:** livros de física, reagentes e componentes científicos.
+  - **Oficina:** `peca_arma`, `manual_engenharia_1`, ferramentas e minérios.
+  - **Mansão:** itens raros, peças arcanas (`capa_mago`, `anel_magia`) e armas.
+  - **Casa Azul:** suprimentos residenciais e itens de início de run.
+- **Drops de Zumbis:** inimigos derrubam itens e sucata escalados por arquétipo (`walker`, `runner`, `brute`, `anchored_mutant`, `spitter`).
+
+---
+
+## 7. Mochila Limitada
+
+- Capacidade máxima fixa: **`10` slots** por sobrevivente (`MAX_INVENTORY_SLOTS = 10`).
+- **Empilhamento:** itens empilháveis (consumíveis, materiais e minérios de mesmo `id`) compartilham um único slot.
+- Exige decisões constantes de coleta, consumo, venda ou transferência ao Parceiro de Campo.
+
+---
+
+## 8. Economia & Forja (`Crafting`)
+
+Transforma minérios, peças de arma e créditos em sobrevivência e equipamentos superiores através de **6 receitas oficiais**:
+
+| ID (`CraftingRecipeId`) | Nome | Resultado |
+| --- | --- | --- |
+| `craft_kit_medico` | Kit Médico | Cria `kit_medico` (consumível de cura) |
+| `craft_adrenalina` | Adrenalina | Cria `adrenalina` (buff de velocidade) |
+| `craft_upgrade_weapon` | Reforço de Arma | Aprimora o nível da arma atualmente equipada |
+| `craft_m4a4` | M4A4 Tática | Forja uma `m4a4` |
+| `craft_bota_magnetica` | Bota Magnética | Forja uma `bota_magnetica` |
+| `craft_nucleo_obra_prima` | Núcleo Obra-Prima | Item/upgrade de topo combinando minérios raros/super raros/ultra raros |
+
+---
+
+## 9. Consumíveis (`Q`)
+
+Acionados rapidamente em combate pela tecla **`Q`** (ou ação `use_consumable`):
+
+- **`kit_medico`:** restaura **`+35 HP`** imediatamente (não ultrapassa `maxHp`).
+- **`adrenalina`:** concede **`+35%` de velocidade de movimento por `8s`** (`speedBuffTimer`).
+
+---
+
+## 10. Direção de Áudio
+
+- **24 SFX reais CC0-1.0** mapeados em `SoundCueId`:
+  - Combate/Armas: `weapon_unarmed`, `weapon_m4a4`, `weapon_espada_longa`
+  - Passos/Postura: `step_street`, `step_grass`, `step_floor`, `crouch_toggle`
+  - Habilidades/Equipamentos: `black_hole_cast`, `boot_on`, `boot_off`, `magic_cloak_equip`, `magic_heal_thorns`, `book_study`, `machine_on`, `machine_off`, `turret_shot`
+  - Inimigos/Mundo/UI: `zombie_hit`, `zombie_death`, `zombie_spit`, `zombie_attack`, `mine_hit`, `loot_pickup`, `page_flip`, `alert`
+- **2 trilhas instrumentais reais CC0-1.0:**
+  - `theme_day` — atmosfera tensa de exploração e coleta
+  - `theme_night` — pulso urgente de defesa contra a horda
+- **Política Estrita:** **ZERO voz / ZERO TTS** em qualquer parte do jogo.

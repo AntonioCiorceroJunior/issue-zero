@@ -14,21 +14,25 @@ import { createNeighborhoodMap, worldToTile } from './map';
 import { computeBlackHolePull, resolveMapCollision } from './physics';
 import { createRng, hashSeed } from './rng';
 import { awardIntermissionMoney, buildIssueSummary } from './scoring';
-import type {
-  AbilityId,
-  AbilityState,
-  DirectorPlan,
-  FloatingEvent,
-  FloatingEventKind,
-  GameAction,
-  GameState,
-  MovementStance,
-  PlayerInput,
-  SoundCueId,
-  SurvivorState,
-  Vec2,
-  ZombieKind,
-  ZombieState,
+import {
+  DEFAULT_ALLY_APPEARANCE,
+  DEFAULT_PLAYER_APPEARANCE,
+  MAX_INVENTORY_SLOTS,
+  type AbilityId,
+  type AbilityState,
+  type DirectorPlan,
+  type FloatingEvent,
+  type FloatingEventKind,
+  type GameAction,
+  type GameState,
+  type MovementStance,
+  type PlayerInput,
+  type SoundCueId,
+  type SurvivorAppearance,
+  type SurvivorState,
+  type Vec2,
+  type ZombieKind,
+  type ZombieState,
 } from './types';
 
 export { getUpgradeCost, buildIssueSummary };
@@ -65,6 +69,9 @@ function createZeroToHeroSurvivor(
   isBot: boolean,
   pos: Vec2,
   color: string,
+  appearance: SurvivorAppearance = isBot
+    ? DEFAULT_ALLY_APPEARANCE
+    : DEFAULT_PLAYER_APPEARANCE,
 ): SurvivorState {
   return {
     id,
@@ -100,6 +107,12 @@ function createZeroToHeroSurvivor(
     stance: 'normal',
     noiseRadius: 200,
     stepDistanceAcc: 0,
+    appearance: { ...appearance },
+    background: 'civil',
+    primaryVocation: null,
+    secondaryVocation: null,
+    speedBuffTimer: 0,
+    maxInventorySlots: MAX_INVENTORY_SLOTS,
   };
 }
 
@@ -112,6 +125,7 @@ function cloneState(state: GameState): GameState {
       vel: { ...s.vel },
       facing: { ...s.facing },
       stats: { ...s.stats },
+      appearance: { ...s.appearance },
       inventory: s.inventory.map((it) => ({ ...it })),
       equipped: {
         ...(s.equipped.weapon ? { weapon: { ...s.equipped.weapon } } : {}),

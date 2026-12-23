@@ -85,6 +85,22 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     description: 'Sucata militar útil para reforçar o arsenal e converter em créditos.',
     sellValue: 35,
   },
+  kit_medico: {
+    id: 'kit_medico',
+    name: 'Kit Médico',
+    rarity: 'comum',
+    category: 'consumable',
+    description: 'Suprimento de emergência. Use com [Q] para restaurar +35 HP.',
+    sellValue: 40,
+  },
+  adrenalina: {
+    id: 'adrenalina',
+    name: 'Adrenalina',
+    rarity: 'incomum',
+    category: 'consumable',
+    description: 'Injetor tático. Use com [Q] para ganhar +35% de velocidade por 8s.',
+    sellValue: 55,
+  },
   minerio_comum: {
     id: 'minerio_comum',
     name: 'Minério Comum',

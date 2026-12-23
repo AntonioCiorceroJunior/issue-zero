@@ -75,6 +75,8 @@ export type ItemId =
   | 'espada_longa'
   | 'bota_magnetica'
   | 'peca_arma'
+  | 'kit_medico'
+  | 'adrenalina'
   | 'minerio_comum'
   | 'minerio_incomum'
   | 'minerio_raro'
@@ -88,7 +90,45 @@ export type ItemCategory =
   | 'ring'
   | 'boots'
   | 'material'
-  | 'ore';
+  | 'ore'
+  | 'consumable';
+
+export type VocationId = 'fisico' | 'engenheiro' | 'arcanista' | 'vanguarda';
+
+export type BackgroundId = 'civil' | 'paramedico' | 'mecanico' | 'cientista' | 'vigia';
+
+export interface SurvivorAppearance {
+  skinColor: string;
+  hairColor: string;
+  jacketColor: string;
+  pantsColor: string;
+  packColor: string;
+}
+
+export type CraftingRecipeId =
+  | 'craft_kit_medico'
+  | 'craft_adrenalina'
+  | 'craft_upgrade_weapon'
+  | 'craft_m4a4'
+  | 'craft_bota_magnetica'
+  | 'craft_nucleo_obra_prima';
+
+export interface CraftingRecipeIngredient {
+  itemId: ItemId;
+  quantity: number;
+}
+
+export interface CraftingRecipe {
+  id: CraftingRecipeId;
+  name: string;
+  description: string;
+  ingredients: CraftingRecipeIngredient[];
+  moneyCost: number;
+  resultItemId?: ItemId;
+  resultQuantity?: number;
+  upgradesEquippedWeapon?: boolean;
+  resultRarity: OreRarity;
+}
 
 export interface ItemInstance {
   uid: string;
@@ -163,6 +203,12 @@ export interface SurvivorState {
   stance: MovementStance;
   noiseRadius: number;
   stepDistanceAcc: number;
+  appearance: SurvivorAppearance;
+  background: BackgroundId;
+  primaryVocation: VocationId | null;
+  secondaryVocation: VocationId | null;
+  speedBuffTimer: number;
+  maxInventorySlots: number;
 }
 
 export type ZombieKind =
@@ -430,6 +476,14 @@ export type GameAction =
   | { type: 'startNight' }
   | { type: 'chooseExtract' }
   | { type: 'chooseNextPage'; multiplier: 2 | 3 | 5 }
+  | { type: 'craft_recipe'; survivorId: string; recipeId: CraftingRecipeId }
+  | { type: 'use_consumable'; survivorId: string; itemUid?: string }
+  | {
+      type: 'customize_player';
+      name: string;
+      appearance: SurvivorAppearance;
+      background: BackgroundId;
+    }
   | { type: 'restart' };
 
 export interface PlayerInput {
@@ -455,4 +509,22 @@ export const ORE_COLORS: Record<OreRarity, string> = {
   raro: '#29b6f6',
   super_raro: '#ab47bc',
   ultra_raro: '#ffca28',
+};
+
+export const MAX_INVENTORY_SLOTS = 10;
+
+export const DEFAULT_PLAYER_APPEARANCE: SurvivorAppearance = {
+  skinColor: '#c9a282',
+  hairColor: '#2d2219',
+  jacketColor: '#3b5368',
+  pantsColor: '#283038',
+  packColor: '#4c5742',
+};
+
+export const DEFAULT_ALLY_APPEARANCE: SurvivorAppearance = {
+  skinColor: '#b88d6e',
+  hairColor: '#1e1915',
+  jacketColor: '#6e5638',
+  pantsColor: '#2d2822',
+  packColor: '#594b3a',
 };
