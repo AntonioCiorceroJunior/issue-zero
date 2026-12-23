@@ -113,21 +113,39 @@ function bootstrap(): void {
     pendingActions.push(action);
   };
 
-  const applyImmediate = (action: GameAction) => {
+  const snapshotForAction = (s: GameState): string =>
+    s.survivors
+      .map((sv) => {
+        const eq = `${sv.equipped.weapon?.uid ?? ''}:${sv.equipped.cloak?.uid ?? ''}:${sv.equipped.ring?.uid ?? ''}:${sv.equipped.boots?.uid ?? ''}`;
+        const inv = sv.inventory.map((it) => `${it.uid}:${it.quantity}:${it.level}`).join(',');
+        const stats = `${sv.stats.strength}:${sv.stats.agility}:${sv.stats.vitality}:${sv.stats.intelligence}`;
+        const abs = Object.entries(sv.abilities)
+          .map(([k, a]) => `${k}:${a.unlocked ? 1 : 0}:${a.level}`)
+          .join(',');
+        return `${sv.id}|${Math.floor(sv.money)}|${Math.ceil(sv.hp)}|${stats}|${eq}|${inv}|${abs}|${sv.studiedBooks.join(',')}`;
+      })
+      .join('||') + `||${Math.floor(s.bankTotal)}||${s.phase}`;
+
+  const applyImmediate = (action: GameAction): boolean => {
     sfx.unlock();
+    const before = state;
+    const beforeSnap = snapshotForAction(before);
     state = applyAction(state, action);
     invModal.refresh(state);
+    return state !== before && snapshotForAction(state) !== beforeSnap;
   };
 
   const triggerAbility = (ability: AbilityId) => {
+    if (state.phase !== 'day' && state.phase !== 'night') return;
     const player = getPlayer();
-    if (!player) return;
+    if (!player || !player.alive) return;
+    const ab = player.abilities[ability];
+    if (!ab || !ab.unlocked || ab.cooldown > 0) return;
     if (ability === 'magnetic_boots') {
-      const nextActive = !player.abilities.magnetic_boots.active;
+      const nextActive = !ab.active;
       sfx.playMagneticBootToggle(nextActive);
     } else if (ability === 'black_hole') {
       sfx.playBlackHolePulse();
-      renderer.addShake(7);
     } else if (ability === 'druid_heal_thorns') {
       sfx.playHealThorns();
     }
@@ -167,16 +185,19 @@ function bootstrap(): void {
       return survivor ? getUpgradeCost(survivor, target) : 0;
     },
     onEquipOrUse: (survivorId, itemUid) => {
-      sfx.playLootPickup();
-      applyImmediate({ type: 'equipOrUseItem', survivorId, itemUid });
+      if (applyImmediate({ type: 'equipOrUseItem', survivorId, itemUid })) {
+        sfx.playLootPickup();
+      }
     },
     onTransfer: (fromId, toId, itemUid) => {
-      sfx.playPageFlip();
-      applyImmediate({ type: 'transferItem', fromId, toId, itemUid });
+      if (applyImmediate({ type: 'transferItem', fromId, toId, itemUid })) {
+        sfx.playPageFlip();
+      }
     },
     onBuyUpgrade: (survivorId, target) => {
-      sfx.playLootPickup();
-      applyImmediate({ type: 'buyUpgrade', survivorId, target });
+      if (applyImmediate({ type: 'buyUpgrade', survivorId, target })) {
+        sfx.playLootPickup();
+      }
     },
   });
 
@@ -297,6 +318,9 @@ function bootstrap(): void {
       sfx.setMuted(!sfx.isMuted());
       return;
     }
+    if (k === 'n' || k === 'e' || k === '1' || k === '2' || k === '3' || k === '4') {
+      if (invModal.open || (state.phase !== 'day' && state.phase !== 'night')) return;
+    }
     if (k === 'n' && state.phase === 'day') {
       state.lastDirectorPlan = evaluateDirectorPlan(state);
       sfx.playAlert();
@@ -366,6 +390,10 @@ function bootstrap(): void {
 
     const actionsToSend = pendingActions.splice(0, pendingActions.length);
     const aimWorld = getAimWorld();
+    const directorPlan =
+      state.phase === 'day' && state.phaseTimer <= dt + 0.05
+        ? evaluateDirectorPlan(state)
+        : undefined;
 
     state = stepSimulation(
       state,
@@ -377,6 +405,7 @@ function bootstrap(): void {
         actions: actionsToSend,
       },
       dt,
+      directorPlan,
     );
     interactQueued = false;
 

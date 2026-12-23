@@ -39,6 +39,15 @@ const TILE_FILL: Record<string, string> = {
   ore: '#8a8275',
 };
 
+function hashString(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) | 1;
+}
+
 function defaultInsideBuilding(pos: Vec2, b: BuildingDef, tileSize: number): boolean {
   const x0 = b.bounds.x * tileSize;
   const y0 = b.bounds.y * tileSize;
@@ -232,11 +241,27 @@ export class ComicRenderer {
     }
 
     // World loot
+    const playerPos = player?.pos;
+    const isInsideBuilding = (pos: Vec2, b: BuildingDef) =>
+      options.isPosInsideBuilding
+        ? options.isPosInsideBuilding(pos, b)
+        : defaultInsideBuilding(pos, b, tileSize);
+
     for (const l of state.loot) {
       if (l.collected) continue;
+      let showLabel = true;
+      for (const b of state.map.buildings) {
+        if (isInsideBuilding(l.pos, b)) {
+          const playerInside = playerPos ? isInsideBuilding(playerPos, b) : false;
+          if (!playerInside) {
+            showLabel = false;
+          }
+          break;
+        }
+      }
       drawables.push({
         depth: isoDepth(l.pos),
-        draw: () => this.drawLoot(l, state.time),
+        draw: () => this.drawLoot(l, state.time, showLabel),
       });
     }
 
@@ -499,7 +524,7 @@ export class ComicRenderer {
       ctx.save();
       ctx.globalAlpha = next;
 
-      // Subtle sketchy rough.js roof surface
+      // Subtle sketchy rough.js roof surface with deterministic seed
       this.rc.polygon(
         [
           [r0.x, r0.y],
@@ -508,6 +533,7 @@ export class ComicRenderer {
           [r3.x, r3.y],
         ],
         {
+          seed: hashString(b.id),
           fill: b.roofColor,
           fillStyle: 'hachure',
           hachureAngle: -32,
@@ -524,14 +550,25 @@ export class ComicRenderer {
       drawPolygon(ctx, [r2, r3, ridge], 'rgba(0,0,0,0.28)', '#111111', 2.4);
       drawPolygon(ctx, [r3, r0, ridge], 'rgba(255,255,255,0.12)', '#111111', 2.4);
 
-      // Building nameplate
+      // Building nameplate on clean high-contrast comic pill
+      const bLabel = b.name.toUpperCase();
       ctx.font = '900 12px "Impact", "Arial Black", sans-serif';
       ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = '#111111';
-      ctx.strokeText(b.name.toUpperCase(), ridge.x, ridge.y + 4);
+      ctx.textBaseline = 'middle';
+      const pillW = ctx.measureText(bLabel).width + 14;
+      const pillH = 20;
+      const pillX = ridge.x - pillW * 0.5;
+      const pillY = ridge.y - pillH * 0.5;
       ctx.fillStyle = '#fff8dc';
-      ctx.fillText(b.name.toUpperCase(), ridge.x, ridge.y + 4);
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#111111';
+      ctx.fillText(bLabel, ridge.x, ridge.y + 0.5);
+      ctx.textBaseline = 'alphabetic';
 
       ctx.restore();
     }
@@ -707,7 +744,7 @@ export class ComicRenderer {
     ctx.restore();
   }
 
-  private drawLoot(loot: WorldLoot, time: number): void {
+  private drawLoot(loot: WorldLoot, time: number, showLabel = true): void {
     const ctx = this.ctx;
     const sc = worldToScreen(loot.pos, this.camera, this.viewW, this.viewH, this.zoom);
     const bob = Math.sin(time * 4 + loot.pos.x * 0.1) * 3;
@@ -727,18 +764,20 @@ export class ComicRenderer {
     ctx.fill();
     ctx.stroke();
 
-    // Short label pill
-    const label = loot.item.name.slice(0, 14);
-    ctx.font = '800 10px "Trebuchet MS", sans-serif';
-    ctx.textAlign = 'center';
-    const w = ctx.measureText(label).width + 8;
-    ctx.fillStyle = '#fff8e6';
-    ctx.fillRect(sc.x - w * 0.5, sc.y - 32 + bob, w, 13);
-    ctx.strokeStyle = '#111111';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(sc.x - w * 0.5, sc.y - 32 + bob, w, 13);
-    ctx.fillStyle = '#111111';
-    ctx.fillText(label, sc.x, sc.y - 22 + bob);
+    if (showLabel) {
+      // Full clean label pill
+      const label = loot.item.name;
+      ctx.font = '800 10px "Trebuchet MS", sans-serif';
+      ctx.textAlign = 'center';
+      const w = ctx.measureText(label).width + 10;
+      ctx.fillStyle = '#fff8e6';
+      ctx.fillRect(sc.x - w * 0.5, sc.y - 32 + bob, w, 13);
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sc.x - w * 0.5, sc.y - 32 + bob, w, 13);
+      ctx.fillStyle = '#111111';
+      ctx.fillText(label, sc.x, sc.y - 22 + bob);
+    }
     ctx.restore();
   }
 
