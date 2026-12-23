@@ -61,3 +61,20 @@ Cada fase funciona como uma página/edição da HQ, dividida em ciclos claros:
 1. **Degrau 1 — Vertical Slice:** Bairro Residencial com loop completo (Dia/Exploração → Noite/Horda → Fechamento da Página), cobrindo **Físico**, **Engenheiro**, **Druida**, **M4A4**, **Espada Longa** e geração dinâmica da **Capa da HQ**.
 2. **Degrau 2 — Co-op Online (1–5 jogadores):** arquitetura autoritativa de servidor com Node.js/WebSocket e **troca de itens em tempo real**.
 3. **Degrau 3 — Expansão:** novas cidades (prédios, bairro rico e novos biomas urbanos), mais árvores/sinergias sistêmicas e meta-progressão entre edições.
+
+## IA Integrada no Jogo
+
+A IA faz parte da experiência central de **Issue Zero**, combinando sistemas locais determinísticos (custo zero de API) com geração narrativa opcional em texto e visual — **sempre respeitando a diretriz permanente de áudio (zero fala/TTS)**.
+
+### Degrau 1 — Diretor de Apocalipse (IA Tática Adaptativa local)
+- **Execução:** 100% local e determinística, com custo zero de API e total reprodutibilidade entre cliente e servidor autoritativo.
+- **Monitoramento em tempo real:** lê builds emergentes, equipamentos ativos (ex.: combo **Buraco Negro + Bota Magnética**) e a divisão tática do grupo pela cidade (ex.: formação **3+2** ou **5 jogadores espalhados**).
+- **Resposta dinâmica:** adapta composição das ondas de zumbis, tipos de mutantes, timing de pressão e emboscadas noturnas/urbanas para manter tensão justa e recompensar contra-jogo inteligente.
+
+### Degrau 1 — Editor-Chefe de HQ (LLM + Fallback Offline)
+- **Entrada:** ao final de cada página/fase, recebe um resumo estruturado (JSON) dos eventos reais da partida: **MVP da função**, abates, mortes, curas, incidentes de fogo amigo do **Buraco Negro**, loot coletado e decisões de risco.
+- **Saída (estritamente texto/visual):** gera a **manchete da edição**, o **título do herói destaque**, **balões/legendas de quadrinho** e o **gancho da próxima página** (zero voz/TTS).
+- **Resiliência obrigatória:** opera com **gerador offline determinístico como fallback obrigatório** caso a API de LLM esteja indisponível, desativada ou fora do orçamento.
+
+### Degrau 3 — Gerador de Lore & Eventos de Bairro
+- Expande a rejogabilidade urbana com **jornais rasgados**, **bilhetes encontrados nas casas** e **modificadores de cidade** coerentes com o bioma, o histórico da equipe e a escalada das edições.
