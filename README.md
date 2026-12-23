@@ -29,3 +29,4 @@ O projeto é coordenado pelo **Victor** (**Núcleo 0**) com squads especializado
 - [GDD — Issue Zero (v0.1)](docs/GDD_ISSUE_ZERO.md)
 - [AGENTS.md — Regras Permanentes do Repositório](AGENTS.md)
 - [ASSET_MANIFEST.csv — Manifesto de Licenças de Assets](docs/ASSET_MANIFEST.csv)
+- [docs/CATALOGO_REPOS_E_FERRAMENTAS.md](docs/CATALOGO_REPOS_E_FERRAMENTAS.md) — Catálogo de Repositórios e Ferramentas por Degrau
