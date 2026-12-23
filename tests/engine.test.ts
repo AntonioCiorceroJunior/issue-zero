@@ -382,12 +382,12 @@ describe('regression tests (BUG-03, BUG-04, BUG-10, BUG-12)', () => {
     expect(state.survivors[0].abilities.druid_heal_thorns.unlocked).toBe(true);
     expect(state.survivors[0].abilities.magnetic_boots.unlocked).toBe(true);
 
-    // Transfer cloak and boots from player to ally
+    // Transfer ring and boots from player to ally (ring alone unlocks druid_heal_thorns)
     state = applyAction(state, {
       type: 'transferItem',
       fromId: 'player',
       toId: 'ally',
-      itemUid: 'uid_cloak',
+      itemUid: 'uid_ring',
     });
     state = applyAction(state, {
       type: 'transferItem',
@@ -485,17 +485,18 @@ describe('stealth, crouch stances, noise aggro & sound events', () => {
       return s;
     };
 
-    // Stealthy survivor (noiseRadius = 50, dist = 150 > 110) -> zombie moves toward base (left, -x)
+    // Stealthy survivor (noiseRadius = 50, dist = 150 > 145) -> daytime resident zombie stays idle/guarding
     const stealthStart = setup();
-    const zStealthBefore = stealthStart.zombies[0].pos.x;
+    const zStealth = stealthStart.zombies.find((z) => z.id === 'z_aggro')!;
+    const zStealthBefore = zStealth.pos.x;
     const stealthAfter = stepSimulation(stealthStart, { ...IDLE_INPUT, stealth: true }, 0.1);
-    expect(stealthAfter.zombies[0].pos.x).toBeLessThan(zStealthBefore);
+    expect(stealthAfter.zombies.find((z) => z.id === 'z_aggro')!.pos.x).toBe(zStealthBefore);
 
     // Normal loud survivor (noiseRadius = 200, dist = 150 <= 200) -> zombie chases player (right, +x)
     const normalStart = setup();
-    const zNormalBefore = normalStart.zombies[0].pos.x;
+    const zNormalBefore = normalStart.zombies.find((z) => z.id === 'z_aggro')!.pos.x;
     const normalAfter = stepSimulation(normalStart, IDLE_INPUT, 0.1);
-    expect(normalAfter.zombies[0].pos.x).toBeGreaterThan(zNormalBefore);
+    expect(normalAfter.zombies.find((z) => z.id === 'z_aggro')!.pos.x).toBeGreaterThan(zNormalBefore);
   });
 
   it('emits footsteps by tile surface and stays silent in stealth', () => {
@@ -908,5 +909,51 @@ describe('real rarity pyramid, no starter ring & zombie drops', () => {
 
     expect(state.metrics.totalKills).toBe(8);
     expect(state.loot.length).toBeGreaterThan(initialLootCount);
+  });
+});
+
+describe('4-min day, daytime resident zombies & solo magic ring', () => {
+  it('starts day at 240s and spawns safe-distance resident zombies', () => {
+    const state = createInitialState('day-residents-test', 1);
+    expect(state.phase).toBe('day');
+    expect(state.phaseTimer).toBe(240);
+    expect(state.zombies.length).toBeGreaterThanOrEqual(6);
+    expect(state.zombies.length).toBeLessThanOrEqual(14);
+
+    for (const z of state.zombies) {
+      const dist = Math.hypot(z.pos.x - state.map.basePos.x, z.pos.y - state.map.basePos.y);
+      expect(dist).toBeGreaterThanOrEqual(320);
+    }
+
+    // Crouch/stealth survivors far from residents do not cause residents to march toward base
+    const beforePositions = state.zombies.map((z) => ({ x: z.pos.x, y: z.pos.y }));
+    const after = stepSimulation(state, { ...IDLE_INPUT, crouch: true }, 0.2);
+    after.zombies.forEach((z, idx) => {
+      expect(z.pos.x).toBe(beforePositions[idx].x);
+      expect(z.pos.y).toBe(beforePositions[idx].y);
+    });
+  });
+
+  it('unlocks druid_heal_thorns with anel_magia alone and amplifies with capa_mago', () => {
+    let state = createInitialState('solo-ring-test', 1);
+    state.survivors[0].inventory.push(
+      createItem('anel_magia', 'r_solo'),
+      createItem('capa_mago', 'c_synergy'),
+    );
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'r_solo' });
+    expect(state.survivors[0].abilities.druid_heal_thorns.unlocked).toBe(true);
+
+    state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'druid_heal_thorns' });
+    const soloZone = state.thornZones.at(-1)!;
+    expect(soloZone).toBeDefined();
+
+    // Equip cloak and cast again to confirm 1.35x synergy bonus
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'c_synergy' });
+    state.survivors[0].abilities.druid_heal_thorns.cooldown = 0;
+    state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'druid_heal_thorns' });
+    const duoZone = state.thornZones.at(-1)!;
+    expect(duoZone.healPerSec).toBeCloseTo(soloZone.healPerSec * 1.35, 2);
+    expect(duoZone.damagePerSec).toBeCloseTo(soloZone.damagePerSec * 1.35, 2);
   });
 });

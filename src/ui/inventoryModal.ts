@@ -515,6 +515,15 @@ export class InventoryModal {
     ah.textContent = 'Habilidades & Engenharia';
     abCard.appendChild(ah);
 
+    const progNote = document.createElement('div');
+    progNote.style.fontSize = '11.5px';
+    progNote.style.color = '#8b949e';
+    progNote.style.lineHeight = '1.35';
+    progNote.style.marginBottom = '6px';
+    progNote.textContent =
+      'Nv. 1→5 fortalece: Buraco Negro (raio/puxão/dano) • Bota Magnética (força de âncora) • Pulso Arcano & Espinhos (cura/slow/dano) • Torreta (cadência/dano) • Extrator (rendimento/$).';
+    abCard.appendChild(progNote);
+
     for (const a of ABILITY_LABELS) {
       const ab = player.abilities[a.key];
       const cost = this.callbacks.getUpgradeCost(state, player.id, a.key);

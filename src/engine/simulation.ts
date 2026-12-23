@@ -16,7 +16,7 @@ import {
   transferItem,
   useConsumable,
 } from './items';
-import { createNeighborhoodMap, worldToTile } from './map';
+import { createNeighborhoodMap, tileToWorld, worldToTile } from './map';
 import { computeBlackHolePull, resolveMapCollision } from './physics';
 import { createRng, hashSeed } from './rng';
 import { awardIntermissionMoney, buildIssueSummary } from './scoring';
@@ -44,7 +44,9 @@ import {
 
 export { getUpgradeCost, buildIssueSummary };
 
-const DAY_DURATION = 60;
+const DAY_DURATION = 240;
+const DAY_RESIDENT_SAFE_RADIUS = 320;
+const DAY_RESIDENT_VISION_RADIUS = 145;
 const SURVIVOR_RADIUS = 14;
 const BASE_HP = 300;
 const BOOTS_ACTIVE_DURATION = 6;
@@ -240,7 +242,7 @@ export function createInitialState(
     '#ff9800',
   );
 
-  return {
+  const state: GameState = {
     seed,
     rngState: mapResult.rngState,
     tick: 0,
@@ -283,6 +285,84 @@ export function createInitialState(
     },
     gameOverReason: null,
   };
+  spawnDayResidentZombies(state);
+  return state;
+}
+
+function spawnDayResidentZombies(state: GameState): void {
+  const rng = createRng(state.rngState);
+  const { map } = state;
+  const ts = map.tileSize;
+  const basePos = map.basePos;
+  const safeSq = DAY_RESIDENT_SAFE_RADIUS * DAY_RESIDENT_SAFE_RADIUS;
+  const scale = 1 + (state.editionNumber - 1) * 0.22;
+
+  const totalCount = Math.min(14, 8 + Math.max(0, state.editionNumber - 1));
+  const preferredBuildings = ['mansao_bairro', 'oficina_engenheiro', 'lab_fisica'];
+  const buildingTargets = map.buildings.filter((b) => preferredBuildings.includes(b.id));
+
+  const pushResident = (kind: ZombieKind, pos: Vec2): void => {
+    const tpl = ZOMBIE_TEMPLATES[kind];
+    state.zombies.push({
+      id: `zom_res_${state.nextEntityId++}`,
+      kind,
+      pos: { x: pos.x, y: pos.y },
+      vel: { x: 0, y: 0 },
+      hp: Math.round(tpl.hp * scale),
+      maxHp: Math.round(tpl.hp * scale),
+      speed: tpl.speed,
+      damage: Math.round(tpl.damage * scale),
+      radius: tpl.radius,
+      slowTimer: 0,
+      attackCooldown: 0,
+      xpValue: tpl.xp,
+      scoreValue: tpl.score,
+      color: tpl.color,
+    });
+  };
+
+  let spawned = 0;
+  // 2–3 resident zombies inside key buildings
+  for (const b of buildingTargets) {
+    if (spawned >= 3) break;
+    const minX = b.bounds.x + 2;
+    const maxX = Math.max(minX, b.bounds.x + b.bounds.w - 3);
+    const minY = b.bounds.y + 2;
+    const maxY = Math.max(minY, b.bounds.y + b.bounds.h - 3);
+    const candidate = tileToWorld(
+      { x: rng.nextInt(minX, maxX), y: rng.nextInt(minY, maxY) },
+      ts,
+    );
+    const dSq = (candidate.x - basePos.x) ** 2 + (candidate.y - basePos.y) ** 2;
+    if (dSq >= safeSq) {
+      pushResident(b.id === 'lab_fisica' ? 'runner' : 'walker', candidate);
+      spawned += 1;
+    }
+  }
+
+  // Remaining resident zombies on peripheral streets (>= 320px from base)
+  const streetCandidates: Vec2[] = [];
+  for (let y = 1; y < map.height - 1; y++) {
+    for (let x = 1; x < map.width - 1; x++) {
+      if (map.tiles[y][x] !== 'street') continue;
+      const wp = tileToWorld({ x, y }, ts);
+      const dSq = (wp.x - basePos.x) ** 2 + (wp.y - basePos.y) ** 2;
+      if (dSq >= safeSq) {
+        streetCandidates.push(wp);
+      }
+    }
+  }
+
+  const remaining = totalCount - spawned;
+  for (let i = 0; i < remaining && streetCandidates.length > 0; i++) {
+    const idx = rng.nextInt(0, streetCandidates.length - 1);
+    const [pos] = streetCandidates.splice(idx, 1);
+    const kind: ZombieKind = i === 0 ? 'runner' : 'walker';
+    pushResident(kind, pos);
+    spawned += 1;
+  }
+
+  state.rngState = rng.getState();
 }
 
 function defaultDirectorPlan(editionNumber: number): DirectorPlan {
@@ -546,6 +626,7 @@ function applyActionInPlace(state: GameState, action: GameAction): GameState {
         state.lastDirectorPlan = null;
         state.nightSpawnRemaining = 0;
         state.nightSpawnTimer = 0;
+        spawnDayResidentZombies(state);
         state.baseHp = Math.min(state.baseMaxHp, state.baseHp + 90);
         for (let i = 0; i < state.survivors.length; i++) {
           const s = state.survivors[i];
@@ -1178,18 +1259,25 @@ export function stepSimulation(
 
     let targetSurvivor: SurvivorState | null = null;
     let bestDistSq = Infinity;
+    const isDay = state.phase === 'day';
     for (const s of state.survivors) {
       if (!s.alive) continue;
       const dSq = (s.pos.x - z.pos.x) ** 2 + (s.pos.y - z.pos.y) ** 2;
-      const maxDetect = Math.max(s.noiseRadius, 110);
+      const maxDetect = isDay
+        ? Math.max(DAY_RESIDENT_VISION_RADIUS, s.noiseRadius)
+        : Math.max(s.noiseRadius, 110);
       if (dSq <= maxDetect * maxDetect && dSq < bestDistSq) {
         bestDistSq = dSq;
         targetSurvivor = s;
       }
     }
 
+    if (isDay && !targetSurvivor) {
+      continue;
+    }
+
     const baseDistSq = (state.map.basePos.x - z.pos.x) ** 2 + (state.map.basePos.y - z.pos.y) ** 2;
-    const attackBase = !targetSurvivor || baseDistSq < bestDistSq * 0.65;
+    const attackBase = !isDay && (!targetSurvivor || baseDistSq < bestDistSq * 0.65);
     const targetPos = attackBase ? state.map.basePos : targetSurvivor!.pos;
 
     const dx = targetPos.x - z.pos.x;

@@ -55,6 +55,7 @@ export class HudView {
   private playerHpText: HTMLSpanElement;
   private weaponText: HTMLSpanElement;
   private stancePill: HTMLSpanElement;
+  private civilHint: HTMLDivElement;
   private skillButtons = new Map<
     AbilityId,
     {
@@ -185,6 +186,12 @@ export class HudView {
     const skillsWrap = document.createElement('div');
     skillsWrap.className = 'iz-skills';
 
+    this.civilHint = document.createElement('div');
+    this.civilHint.className = 'iz-civil-hint';
+    this.civilHint.textContent =
+      'Civil sem poderes — explore prédios e estude livros/relíquias para despertar sua trilha';
+    skillsWrap.appendChild(this.civilHint);
+
     for (const slot of ABILITY_SLOTS) {
       const btn = document.createElement('button');
       btn.className = 'iz-skill-slot iz-interactive';
@@ -314,10 +321,13 @@ export class HudView {
         this.stancePill.className = 'iz-stance-pill iz-stance-pill--normal';
       }
 
+      let anyUnlocked = false;
       for (const slot of ABILITY_SLOTS) {
         const ref = this.skillButtons.get(slot.id);
         if (!ref) continue;
         const ab = player.abilities[slot.id];
+        ref.btn.style.display = ab.unlocked ? '' : 'none';
+        if (ab.unlocked) anyUnlocked = true;
         ref.btn.classList.toggle('iz-skill-slot--active', ab.active);
         ref.btn.classList.toggle('iz-skill-slot--locked', !ab.unlocked);
 
@@ -339,6 +349,7 @@ export class HudView {
           ref.cd.style.display = 'none';
         }
       }
+      this.civilHint.style.display = anyUnlocked ? 'none' : '';
     }
 
     this.bankBadge.textContent = `Banco: $${Math.floor(state.bankTotal)}`;

@@ -378,6 +378,7 @@ function bootstrap(): void {
 
     const showHud = next === 'playing' || next === 'paused';
     hud.element.classList.toggle('hidden', !showHud);
+    hud.element.style.display = showHud ? '' : 'none';
 
     if (next === 'menu') {
       startMenu.show(hasValidSave());

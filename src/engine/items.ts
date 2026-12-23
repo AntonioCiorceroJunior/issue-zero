@@ -57,7 +57,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Anel de Magia',
     rarity: 'incomum',
     category: 'ring',
-    description: 'Ressonador toroidal de fase. Junto da Capa de Mago, canaliza Ressonância Arcana para Cura & Espinhos.',
+    description: 'Ressonador toroidal de fase. Funciona sozinho liberando Pulso Arcano / Cura leve; combinado com a Capa de Mago evolui para Cura & Espinhos (+35%).',
     sellValue: 65,
   },
   m4a4: {
@@ -347,11 +347,10 @@ export function syncEmergentAbilities(survivor: SurvivorState): void {
     boots.active = false;
   }
 
-  const hasCloak = survivor.equipped.cloak?.id === 'capa_mago';
   const hasRing = survivor.equipped.ring?.id === 'anel_magia';
   const druid = survivor.abilities.druid_heal_thorns;
   const druidAllowed = hasVocationAssigned(survivor, 'arcanista');
-  druid.unlocked = hasCloak && hasRing && druidAllowed;
+  druid.unlocked = hasRing && druidAllowed;
   if (druid.unlocked) {
     const cap = getAbilityMaxLevel(survivor, 'druid_heal_thorns');
     druid.level = Math.min(cap, Math.max(1, druid.level));
