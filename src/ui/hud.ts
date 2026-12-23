@@ -84,7 +84,7 @@ export class HudView {
     baseBar.className = 'iz-bar';
     this.baseHpFill = document.createElement('div');
     this.baseHpFill.className = 'iz-bar__fill';
-    this.baseHpFill.style.background = '#2a9d8f';
+    this.baseHpFill.style.background = '#4a9364';
     baseBar.appendChild(this.baseHpFill);
     this.baseHpText = document.createElement('span');
     baseBadge.append(baseLabel, baseBar, this.baseHpText);
@@ -145,7 +145,7 @@ export class HudView {
     pBar.style.width = '100%';
     this.playerHpFill = document.createElement('div');
     this.playerHpFill.className = 'iz-bar__fill';
-    this.playerHpFill.style.background = '#e63946';
+    this.playerHpFill.style.background = '#4a9364';
     pBar.appendChild(this.playerHpFill);
 
     this.weaponText = document.createElement('span');
@@ -241,7 +241,7 @@ export class HudView {
       Math.min(1, state.baseHp / Math.max(1, state.baseMaxHp)),
     );
     this.baseHpFill.style.width = `${baseRatio * 100}%`;
-    this.baseHpFill.style.background = baseRatio > 0.45 ? '#2a9d8f' : '#e63946';
+    this.baseHpFill.style.background = baseRatio > 0.45 ? '#4a9364' : '#c43434';
     this.baseHpText.textContent = `${Math.ceil(state.baseHp)}/${state.baseMaxHp}`;
 
     const player = state.survivors.find((s) => !s.isBot) ?? state.survivors[0];
@@ -252,6 +252,8 @@ export class HudView {
         Math.min(1, player.hp / Math.max(1, player.maxHp)),
       );
       this.playerHpFill.style.width = `${pRatio * 100}%`;
+      this.playerHpFill.style.background =
+        pRatio > 0.55 ? '#4a9364' : pRatio > 0.25 ? '#d99b38' : '#c43434';
       this.playerHpText.textContent = `${Math.ceil(player.hp)}/${player.maxHp}`;
 
       const weapon = player.equipped.weapon;
