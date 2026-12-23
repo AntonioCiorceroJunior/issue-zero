@@ -27,31 +27,41 @@ export function buildRulesPanelElement(onClose: () => void): HTMLDivElement {
 
   const sections: Array<{ heading: string; items: string[] }> = [
     {
-      heading: 'Vocações Exclusivas',
+      heading: 'História & Lógica do Setor 7',
       items: [
-        '1 Vocação Primária (até Nv. 5) e 1 Secundária (até Nv. 2).',
-        'A 3ª vocação é bloqueada: combine builds com seu Parceiro de Campo!',
+        'O colapso do Reator de Singularidade Zero no Laboratório de Física abriu a Fissura e infectou o bairro (Walkers, Runners, Brutes, Spitters e Mutantes Ancorados).',
+        'Núcleo da Base: estabiliza o sinal de extração; à noite, seu zumbido eletromagnético atrai as hordas.',
+        'Cada noite sobrevivida vira uma Edição de arquivo (risco/recompensa de 2×, 3× ou 5×).',
+        'Física Gravitacional, Engenharia de Contenção e Ressonância Arcana coexistem pela mesma energia de Fissura.',
+      ],
+    },
+    {
+      heading: 'Vocações Exclusivas (Limite de 2)',
+      items: [
+        'Por sobrecarga cognitiva e tática: 1 Vocação Primária (Nv. 5) e 1 Secundária (Nv. 2).',
+        'A 3ª vocação é bloqueada: combine funções e troque itens com seu Parceiro de Campo!',
         'Físico (Buraco Negro) • Engenheiro (Torreta/Extrator/Bota) • Arcanista (Cura/Espinhos) • Vanguarda (M4A4/Espada).',
       ],
     },
     {
-      heading: 'Raridade Real & Loot',
+      heading: 'Raridade da Fissura & Mochila',
       items: [
-        'Comum (55%) • Incomum (25%) • Raro (13%) • Super Raro (5%) • Ultra Raro (2%).',
-        'Cada prédio tem loot próprio: Farmácia, Lab, Oficina, Mansão e Casa Azul.',
-        'Mochila limitada a 10 slots (materiais e consumíveis empilham).',
+        'Fragmentos de Fissura: Comum (55%) • Incomum (25%) • Raro (13%) • Super Raro (5%) • Ultra Raro (2%).',
+        '5 setores com loot próprio: Casa Azul, Mansão, Farmácia Central, Lab de Física e Oficina do Engenheiro.',
+        'Mochila tática de 10 slots para manter mobilidade (materiais e consumíveis empilham).',
       ],
     },
     {
       heading: 'Forja & Consumíveis',
       items: [
-        'Use a aba Forja / Crafting (I) para fabricar Kits, Adrenalina, M4A4, Bota Magnética e Reforços.',
-        '[Q] usa Kit Médico (+35 HP) ou Adrenalina (+35% velocidade por 8s) rapidamente em combate.',
+        'Aba Forja (I): transforma peças e minérios em Kits, Adrenalina, M4A4, Bota Magnética e Obra-Prima.',
+        '[Q] aciona Kit Médico (sutura rápida, +35 HP) ou Adrenalina (descarga simpática de 8s, +35% vel.).',
       ],
     },
     {
-      heading: 'Stealth & Controles',
+      heading: 'Ruído, Stealth & Controles',
       items: [
+        'O som dos passos varia por superfície (asfalto, madeira, grama) e atrai infectados próximos.',
         'WASD: Mover • Shift: Stealth (menor ruído) • Ctrl/C: Agachar (quase silencioso).',
         'Click: Atacar • E: Coletar/Minerar • 1-4: Habilidades (Shift+4 Extrator).',
         'I: Inventário/Forja • B: Loja/Upgrades • N: Iniciar Noite • M: Mudo • ESC: Pause.',

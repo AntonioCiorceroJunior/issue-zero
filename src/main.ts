@@ -38,6 +38,19 @@ type ScreenMode = 'menu' | 'creator' | 'intro' | 'playing' | 'paused';
 
 const SAVE_STORAGE_KEY = 'issue_zero_save_v1';
 
+const BUILDING_FIELD_LOGS: Record<string, string> = {
+  casa_azul:
+    'Casa Azul — Abrigo residencial evacuado às pressas. Bons suprimentos de sobrevivência e vestígios de ressonância.',
+  mansao_bairro:
+    'Mansão do Bairro — Antiga residência de segurança privada. Armas táticas e ligas raras guardadas antes do blecaute.',
+  farmacia_central:
+    'Farmácia Central — Ponto de triagem abandonado. Kits médicos e compostos alterados pela Fissura.',
+  lab_fisica:
+    'Laboratório de Física — Epicentro do Reator de Singularidade Zero. Registros gravitacionais e equipamento experimental.',
+  oficina_engenheiro:
+    'Oficina do Engenheiro — Garagem de contenção do Setor 7. Peças militares, manuais e protótipos magnéticos.',
+};
+
 function hasValidSave(): boolean {
   try {
     const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
@@ -153,7 +166,62 @@ function bootstrap(): void {
   let lastSoundEventId = 0;
   const seenSoundEventIds = new Set<number>();
   const MAX_SEEN_SOUND_EVENTS = 256;
+  const discoveredBuildings = new Set<string>();
+  let fieldLogTimer: number | null = null;
+  let fieldLogFadeTimer: number | null = null;
   const pendingActions: GameAction[] = [];
+
+  const fieldLogEl = document.createElement('div');
+  fieldLogEl.className = 'iz-field-log';
+  fieldLogEl.style.position = 'fixed';
+  fieldLogEl.style.top = '72px';
+  fieldLogEl.style.left = '50%';
+  fieldLogEl.style.transform = 'translateX(-50%) translateY(-8px)';
+  fieldLogEl.style.maxWidth = '560px';
+  fieldLogEl.style.padding = '10px 16px';
+  fieldLogEl.style.background = 'rgba(18, 20, 26, 0.92)';
+  fieldLogEl.style.border = '2px solid #ffd54f';
+  fieldLogEl.style.borderRadius = '6px';
+  fieldLogEl.style.boxShadow = '0 6px 20px rgba(0, 0, 0, 0.45)';
+  fieldLogEl.style.color = '#f5f2e6';
+  fieldLogEl.style.fontFamily = 'inherit';
+  fieldLogEl.style.fontSize = '13px';
+  fieldLogEl.style.lineHeight = '1.35';
+  fieldLogEl.style.letterSpacing = '0.2px';
+  fieldLogEl.style.textAlign = 'center';
+  fieldLogEl.style.pointerEvents = 'none';
+  fieldLogEl.style.zIndex = '40';
+  fieldLogEl.style.opacity = '0';
+  fieldLogEl.style.transition = 'opacity 0.35s ease, transform 0.35s ease';
+  fieldLogEl.setAttribute('aria-live', 'polite');
+
+  const hideFieldLogImmediately = () => {
+    if (fieldLogTimer !== null) {
+      window.clearTimeout(fieldLogTimer);
+      fieldLogTimer = null;
+    }
+    if (fieldLogFadeTimer !== null) {
+      window.clearTimeout(fieldLogFadeTimer);
+      fieldLogFadeTimer = null;
+    }
+    fieldLogEl.style.opacity = '0';
+    fieldLogEl.style.transform = 'translateX(-50%) translateY(-8px)';
+  };
+
+  const showFieldLog = (text: string) => {
+    hideFieldLogImmediately();
+    fieldLogEl.textContent = text;
+    fieldLogEl.style.opacity = '1';
+    fieldLogEl.style.transform = 'translateX(-50%) translateY(0)';
+    fieldLogTimer = window.setTimeout(() => {
+      fieldLogEl.style.opacity = '0';
+      fieldLogEl.style.transform = 'translateX(-50%) translateY(-8px)';
+      fieldLogFadeTimer = window.setTimeout(() => {
+        fieldLogFadeTimer = null;
+      }, 400);
+      fieldLogTimer = null;
+    }, 5500);
+  };
 
   const keys = new Set<string>();
   let shiftHeld = false;
@@ -436,6 +504,8 @@ function bootstrap(): void {
       coverModal.hide();
       lastSoundEventId = 0;
       seenSoundEventIds.clear();
+      discoveredBuildings.clear();
+      hideFieldLogImmediately();
       crouchToggled = false;
       pendingActions.length = 0;
       applyImmediate({ type: 'restart' });
@@ -454,6 +524,8 @@ function bootstrap(): void {
         prevPhase = state.phase;
         lastSoundEventId = 0;
         seenSoundEventIds.clear();
+        discoveredBuildings.clear();
+        hideFieldLogImmediately();
         crouchToggled = false;
         pendingActions.length = 0;
         setScreenMode('creator');
@@ -543,6 +615,7 @@ function bootstrap(): void {
 
   root.append(
     hud.element,
+    fieldLogEl,
     invModal.element,
     coverModal.element,
     startMenu.element,
@@ -804,6 +877,20 @@ function bootstrap(): void {
       interactQueued = false;
 
       handleSoundEvents(state);
+
+      if (isPlayingPhase) {
+        const player = getPlayer();
+        if (player && player.alive) {
+          const enteredBuilding = isWorldPosInsideBuilding(state.map, player.pos);
+          if (enteredBuilding && !discoveredBuildings.has(enteredBuilding.id)) {
+            discoveredBuildings.add(enteredBuilding.id);
+            const logMsg = BUILDING_FIELD_LOGS[enteredBuilding.id];
+            if (logMsg) {
+              showFieldLog(logMsg);
+            }
+          }
+        }
+      }
 
       if (state.phase !== prevPhase) {
         if (

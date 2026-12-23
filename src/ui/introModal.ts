@@ -14,29 +14,29 @@ interface IntroPanelDef {
 const INTRO_PANELS: IntroPanelDef[] = [
   {
     number: 'PAINEL 1 / 3',
-    tag: 'O COLAPSO',
-    title: 'O Bairro Caiu Antes da Meia-Noite',
+    tag: 'O REATOR ZERO E A FISSURA',
+    title: 'O Incidente do Setor 7',
     narration:
-      'Sirenes rasgaram o céu cinzento e as pontes foram isoladas em menos de uma hora. Não há reforços a caminho — apenas você, seu Parceiro de Campo e as ruas tomadas por infectados.',
-    quote: '“Não somos heróis. Somos apenas os que ainda têm munição e fôlego.”',
+      'Às 22h47, o Reator de Singularidade Zero colapsou no Laboratório de Física. A Fissura que rasgou o bairro infectou moradores — criando Walkers, Runners, Brutes, Spitters e Mutantes Ancorados — e cristalizou Fragmentos de 5 raridades. Aqui, Física Gravitacional, Engenharia de Contenção e Ressonância Arcana obedecem à mesma energia anômala.',
+    quote: '“Não foi um surto comum. Foi a física do bairro quebrando em tempo real.”',
     accentClass: 'iz-intro-panel--collapse',
   },
   {
     number: 'PAINEL 2 / 3',
-    tag: 'REGRAS DA EDIÇÃO',
-    title: 'Escolha Seu Papel. Limite Seu Peso.',
+    tag: 'SETORES & ESPECIALIZAÇÃO',
+    title: 'Os 5 Setores e o Limite de Especialização',
     narration:
-      'Ninguém sobrevive tentando fazer tudo sozinho. Domine 1 Vocação Primária (Nv. 5) e 1 Secundária (Nv. 2), gerencie sua mochila de 10 slots e troque suprimentos reais com seu parceiro.',
-    quote: '“Uma mochila cheia de sucata não salva ninguém. Um plano salvo na oficina, sim.”',
+      'Casa Azul, Mansão do Bairro, Farmácia Central, Laboratório de Física e Oficina do Engenheiro guardam o equipamento que sobrou. Por sobrecarga cognitiva e tática, você domina no máximo 2 vocações (Primária Nv. 5 e Secundária Nv. 2) e carrega 10 slots na mochila — divida funções com seu Parceiro de Campo.',
+    quote: '“Especialize-se, troque suprimentos reais e deixe o excesso na oficina.”',
     accentClass: 'iz-intro-panel--rules',
   },
   {
     number: 'PAINEL 3 / 3',
-    tag: 'SOBREVIVA AO DIA E À NOITE',
-    title: 'Explore de Dia. Segure a Base à Noite.',
+    tag: 'DIA, NOITE & EDIÇÃO',
+    title: 'O Ciclo de Dia e Noite — e a Sua Edição',
     narration:
-      'Vasculhe a Farmácia, o Lab, a Oficina e a Mansão sob luz do dia. Use Stealth (Shift) ou Agache (Ctrl/C) para evitar atrair hordas. Quando o sol cair, defenda a base e decida: Extrair ou Virar a Página.',
-    quote: '“Edição #0 aberta. Faça sua história valer a próxima capa.”',
+      'De dia, vasculhe os prédios em Stealth (Shift) ou Agachado (Ctrl/C) para reduzir ruído em asfalto, madeira e grama. À noite, o zumbido eletromagnético do Núcleo da Base atrai a horda. Cada ciclo sobrevivido vira uma Edição de arquivo: extraia vivo ou vire a página para 2×, 3× ou 5× de risco e recompensa.',
+    quote: '“Edição #0 registrada. O sinal está ativo — faça sua noite valer a próxima capa.”',
     accentClass: 'iz-intro-panel--night',
   },
 ];

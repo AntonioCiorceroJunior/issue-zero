@@ -33,7 +33,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Livro de Física Vol. 1',
     rarity: 'raro',
     category: 'book',
-    description: 'Estude para desbloquear o Buraco Negro (e arrastar zumbis — ou aliados desatentos!).',
+    description: 'Registros do Reator Zero: induz micro-poços gravitacionais (Buraco Negro) que puxam infectados e aliados desatentos.',
     sellValue: 90,
   },
   manual_engenharia_1: {
@@ -41,7 +41,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Manual de Engenharia',
     rarity: 'raro',
     category: 'book',
-    description: 'Desbloqueia Botas Magnéticas, Torreta Automática e Extrator de Minério.',
+    description: 'Esquemas de contenção do Setor 7: libera Torreta Automática, Extrator de Minério e Botas Magnéticas.',
     sellValue: 90,
   },
   capa_mago: {
@@ -49,7 +49,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Capa de Mago',
     rarity: 'incomum',
     category: 'cloak',
-    description: 'Tecido arcano encontrado no bairro. Combine com o Anel de Magia para despertar o Druida.',
+    description: 'Malha condutora que dissipa carga da Fissura. Com o Anel de Magia, fecha o circuito de Ressonância Arcana.',
     sellValue: 65,
   },
   anel_magia: {
@@ -57,7 +57,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Anel de Magia',
     rarity: 'incomum',
     category: 'ring',
-    description: 'Foca energia natural. Junto da Capa de Mago, desbloqueia Cura & Espinhos.',
+    description: 'Ressonador toroidal de fase. Junto da Capa de Mago, canaliza Ressonância Arcana para Cura & Espinhos.',
     sellValue: 65,
   },
   m4a4: {
@@ -65,7 +65,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'M4A4 Tática',
     rarity: 'raro',
     category: 'weapon',
-    description: 'Rifle de assalto confiável. Quanto mais atira, maior a maestria em distância.',
+    description: 'Carabina 5.56mm de perímetro. Baixo recuo; o uso contínuo refina a maestria em combate à distância.',
     sellValue: 120,
   },
   espada_longa: {
@@ -73,7 +73,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Espada Longa',
     rarity: 'incomum',
     category: 'weapon',
-    description: 'Lâmina pesada de corpo a corpo. Aumenta maestria em cortes amplos.',
+    description: 'Lâmina de aço carbono para contenção silenciosa sem gastar munição. Amplia a maestria em corpo a corpo.',
     sellValue: 100,
   },
   bota_magnetica: {
@@ -81,7 +81,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Bota Magnética',
     rarity: 'super_raro',
     category: 'boots',
-    description: 'Âncora eletromagnética. Equipe para ativar e segurar o puxão de um Buraco Negro.',
+    description: 'Solados eletromagnéticos do Reator Zero. Equipe para ancorar o corpo contra o puxão de um Buraco Negro.',
     sellValue: 140,
   },
   peca_arma: {
@@ -89,7 +89,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Peça de Arma',
     rarity: 'comum',
     category: 'material',
-    description: 'Sucata militar útil para reforçar o arsenal e converter em créditos.',
+    description: 'Ligas, molas e ferrolhos de padrão militar para forjar equipamentos ou converter em créditos.',
     sellValue: 35,
   },
   kit_medico: {
@@ -97,7 +97,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Kit Médico',
     rarity: 'comum',
     category: 'consumable',
-    description: 'Suprimento de emergência. Use com [Q] para restaurar +35 HP.',
+    description: 'Sutura e estancamento rápido de hemorragia. Use com [Q] para restaurar +35 HP em combate.',
     sellValue: 40,
   },
   adrenalina: {
@@ -105,7 +105,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Adrenalina',
     rarity: 'incomum',
     category: 'consumable',
-    description: 'Injetor tático. Use com [Q] para ganhar +35% de velocidade por 8s.',
+    description: 'Autoinjetor de epinefrina estabilizada. Use com [Q] para descarga simpática de 8s (+35% vel.).',
     sellValue: 55,
   },
   minerio_comum: {
@@ -113,7 +113,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Minério Comum',
     rarity: 'comum',
     category: 'ore',
-    description: 'Fragmento metálico básico. Use para vender por créditos.',
+    description: 'Fragmento metálico superficial ionizado pela Fissura. Base para forja simples e troca por créditos.',
     sellValue: 25,
   },
   minerio_incomum: {
@@ -121,7 +121,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Minério Incomum',
     rarity: 'incomum',
     category: 'ore',
-    description: 'Cristal esverdeado energético. Bom retorno na oficina.',
+    description: 'Cristal esverdeado com carga bioelétrica residual. Estabiliza compostos químicos e reforça ligas.',
     sellValue: 45,
   },
   minerio_raro: {
@@ -129,7 +129,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Minério Raro',
     rarity: 'raro',
     category: 'ore',
-    description: 'Liga azulada altamente condutiva.',
+    description: 'Liga azulada supercondutora gerada pela onda de choque do Setor 7. Essencial para circuitos de precisão.',
     sellValue: 80,
   },
   minerio_super_raro: {
@@ -137,7 +137,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Minério Super Raro',
     rarity: 'super_raro',
     category: 'ore',
-    description: 'Núcleo púrpura instável de alto valor.',
+    description: 'Núcleo púrpura gravitacional instável. Suporta campos magnéticos extremos e forjas avançadas.',
     sellValue: 135,
   },
   minerio_ultra_raro: {
@@ -145,7 +145,7 @@ export const ITEM_CATALOG: Record<ItemId, ItemCatalogEntry> = {
     name: 'Minério Ultra Raro',
     rarity: 'ultra_raro',
     category: 'ore',
-    description: 'Fragmento dourado cósmico da Edição!',
+    description: 'Fragmento dourado puro da Singularidade Zero. Fonte de energia máxima de uma Edição.',
     sellValue: 220,
   },
 };
@@ -594,7 +594,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_kit_medico',
     name: 'Kit Médico',
-    description: 'Cria um Kit Médico (+35 HP) com sucata e minério básico.',
+    description: 'Adapta selante térmico e fixadores metálicos em um Kit Médico de estancamento rápido (+35 HP).',
     ingredients: [
       { itemId: 'minerio_comum', quantity: 1 },
       { itemId: 'peca_arma', quantity: 1 },
@@ -607,7 +607,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_adrenalina',
     name: 'Adrenalina',
-    description: 'Sintetiza um injetor tático (+35% vel. por 8s).',
+    description: 'Estabiliza epinefrina com cristal bioelétrico para um autoinjetor de 8s (+35% vel.).',
     ingredients: [
       { itemId: 'minerio_incomum', quantity: 1 },
       { itemId: 'peca_arma', quantity: 1 },
@@ -620,7 +620,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_upgrade_weapon',
     name: 'Reforçar Arma',
-    description: 'Aprimora a arma equipada em +1 nível (até Lv 5).',
+    description: 'Recalibra folgas e reforça o conjunto da arma equipada em +1 nível (até Nv. 5).',
     ingredients: [
       { itemId: 'peca_arma', quantity: 2 },
       { itemId: 'minerio_incomum', quantity: 1 },
@@ -632,7 +632,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_m4a4',
     name: 'M4A4 Tática',
-    description: 'Monta um rifle de assalto confiável a partir de peças e minério raro.',
+    description: 'Reconstrói gatilho, ferrolho e estabilização supercondutora de uma M4A4 Tática completa.',
     ingredients: [
       { itemId: 'peca_arma', quantity: 3 },
       { itemId: 'minerio_raro', quantity: 2 },
@@ -645,7 +645,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_bota_magnetica',
     name: 'Bota Magnética',
-    description: 'Forja âncoras eletromagnéticas para resistir a Buracos Negros.',
+    description: 'Acopla bobinas supercondutoras a um núcleo gravitacional para resistir a Buracos Negros.',
     ingredients: [
       { itemId: 'minerio_raro', quantity: 2 },
       { itemId: 'minerio_super_raro', quantity: 1 },
@@ -659,7 +659,7 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
   {
     id: 'craft_nucleo_obra_prima',
     name: 'Núcleo Obra-Prima',
-    description: 'Eleva a arma equipada para Lv 5 ou forja uma Bota Magnética Lv 4.',
+    description: 'Condensa a Singularidade Zero para levar a arma equipada ao Nv. 5 ou forjar uma Bota Magnética Nv. 4.',
     ingredients: [
       { itemId: 'minerio_ultra_raro', quantity: 1 },
       { itemId: 'minerio_super_raro', quantity: 2 },
@@ -811,27 +811,27 @@ export const BACKGROUNDS: Record<
 > = {
   civil: {
     label: 'Civil',
-    description: 'Morador comum do bairro, flexível para moldar qualquer build.',
+    description: 'Morador do Setor 7 evacuado às pressas; adapta-se a qualquer especialização de campo.',
     startingBonusText: '+$35 créditos iniciais',
   },
   paramedico: {
     label: 'Paramédico',
-    description: 'Treinado em resgate e triagem de emergência.',
+    description: 'Técnico de resgate acostumado a triagem de emergência e ferimentos severos.',
     startingBonusText: '+10 HP Máx e 1 Kit Médico',
   },
   mecanico: {
     label: 'Mecânico',
-    description: 'Experiente em sucata, ferramentas e manutenção de armas.',
+    description: 'Profissional de manutenção com domínio de peças militares, ferramentas e calibração.',
     startingBonusText: '2 Peças de Arma e +$20',
   },
   cientista: {
     label: 'Cientista',
-    description: 'Pesquisador de campo com facilidade para teoria e anomalias.',
+    description: 'Pesquisador familiarizado com o Reator Zero e leituras anômalas da Fissura.',
     startingBonusText: '+2 INT e +$15',
   },
   vigia: {
     label: 'Vigia',
-    description: 'Ronda noturna e reflexos rápidos para escapar do perigo.',
+    description: 'Ronda noturna do perímetro com reflexos rápidos e acesso a estimulantes de turno.',
     startingBonusText: '+1 AGI e 1 Adrenalina',
   },
 };
