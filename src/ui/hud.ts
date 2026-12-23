@@ -1,4 +1,4 @@
-import type { AbilityId, GameState } from '../engine/types';
+import type { AbilityId, GameState, VocationId } from '../engine/types';
 
 export interface HudCallbacks {
   onStartNight: () => void;
@@ -6,7 +6,16 @@ export interface HudCallbacks {
   onUseAbility: (ability: AbilityId) => void;
   onOpenInventory: () => void;
   onOpenShop: () => void;
+  onUseConsumable?: () => void;
+  onPause?: () => void;
 }
+
+const VOCATION_SHORT_PT: Record<VocationId, string> = {
+  fisico: 'Físico',
+  engenheiro: 'Engenheiro',
+  arcanista: 'Arcanista',
+  vanguarda: 'Vanguarda',
+};
 
 const ABILITY_SLOTS: Array<{
   key: string;
@@ -36,8 +45,10 @@ export class HudView {
   private baseHpText: HTMLSpanElement;
   private moneyBadge: HTMLSpanElement;
   private bankBadge: HTMLSpanElement;
+  private vocationBadge: HTMLSpanElement;
   private startNightBtn: HTMLButtonElement;
   private muteBtn: HTMLButtonElement;
+  private pauseBtn: HTMLButtonElement;
   private alertBanner: HTMLDivElement;
 
   private playerHpFill: HTMLDivElement;
@@ -98,6 +109,9 @@ export class HudView {
     this.moneyBadge.className = 'iz-badge iz-badge--money';
     this.bankBadge = document.createElement('span');
     this.bankBadge.className = 'iz-badge iz-badge--bank';
+    this.vocationBadge = document.createElement('span');
+    this.vocationBadge.className = 'iz-badge iz-badge--vocation';
+    this.vocationBadge.style.display = 'none';
 
     this.startNightBtn = document.createElement('button');
     this.startNightBtn.className = 'iz-btn iz-btn--red';
@@ -109,11 +123,18 @@ export class HudView {
     this.muteBtn.textContent = 'SFX: ON (M)';
     this.muteBtn.addEventListener('click', () => callbacks.onToggleMute());
 
+    this.pauseBtn = document.createElement('button');
+    this.pauseBtn.className = 'iz-btn';
+    this.pauseBtn.textContent = '[ESC] Pause';
+    this.pauseBtn.addEventListener('click', () => callbacks.onPause?.());
+
     rightGroup.append(
+      this.vocationBadge,
       this.moneyBadge,
       this.bankBadge,
       this.startNightBtn,
       this.muteBtn,
+      this.pauseBtn,
     );
 
     topBar.append(leftGroup, rightGroup);
@@ -192,6 +213,11 @@ export class HudView {
     const quick = document.createElement('div');
     quick.className = 'iz-quick-actions';
 
+    const kitBtn = document.createElement('button');
+    kitBtn.className = 'iz-btn iz-btn--purple';
+    kitBtn.textContent = '[Q] Kit';
+    kitBtn.addEventListener('click', () => callbacks.onUseConsumable?.());
+
     const invBtn = document.createElement('button');
     invBtn.className = 'iz-btn iz-btn--cyan';
     invBtn.textContent = 'Inventário (I)';
@@ -202,7 +228,7 @@ export class HudView {
     shopBtn.textContent = 'Loja/Upgrades (B)';
     shopBtn.addEventListener('click', () => callbacks.onOpenShop());
 
-    quick.append(invBtn, shopBtn);
+    quick.append(kitBtn, invBtn, shopBtn);
 
     bottomBar.append(playerCard, skillsWrap, quick);
 
@@ -246,6 +272,20 @@ export class HudView {
 
     const player = state.survivors.find((s) => !s.isBot) ?? state.survivors[0];
     if (player) {
+      if (player.primaryVocation || player.secondaryVocation) {
+        const parts: string[] = [];
+        if (player.primaryVocation) {
+          parts.push(VOCATION_SHORT_PT[player.primaryVocation]);
+        }
+        if (player.secondaryVocation) {
+          parts.push(VOCATION_SHORT_PT[player.secondaryVocation]);
+        }
+        this.vocationBadge.textContent = `VOC: ${parts.join(' / ')}`;
+        this.vocationBadge.style.display = 'inline-flex';
+      } else {
+        this.vocationBadge.style.display = 'none';
+      }
+
       this.moneyBadge.textContent = `$${Math.floor(player.money)}`;
       const pRatio = Math.max(
         0,

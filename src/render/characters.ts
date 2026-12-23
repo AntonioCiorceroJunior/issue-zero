@@ -1,9 +1,23 @@
-import type {
-  SurvivorState,
-  Vec2,
-  ZombieState,
+import {
+  DEFAULT_ALLY_APPEARANCE,
+  DEFAULT_PLAYER_APPEARANCE,
+  type SurvivorState,
+  type Vec2,
+  type ZombieState,
 } from '../engine/types';
 import { worldToScreen } from './iso';
+
+/** Adjust a #rrggbb hex color's brightness multiplicatively (factor > 1 lightens, < 1 darkens). */
+function shadeHex(hex: string, factor: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return hex;
+  const num = parseInt(clean, 16);
+  if (Number.isNaN(num)) return hex;
+  const r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 0xff) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 0xff) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round((num & 0xff) * factor)));
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
 
 /** Deterministic integer hash from a string seed. */
 function hashString(str: string): number {
@@ -156,6 +170,14 @@ function drawLeg(
   ctx.beginPath();
   ctx.moveTo(kneeX - 0.2 * s, kneeY);
   ctx.lineTo(footX - 0.2 * s, footY);
+  ctx.stroke();
+
+  // Subtle knee seam & upper leg rim highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+  ctx.lineWidth = 1.0 * s;
+  ctx.beginPath();
+  ctx.moveTo(hipX - 0.9 * s, hipY + 1.0 * s);
+  ctx.lineTo(kneeX - 0.9 * s, kneeY - 0.5 * s);
   ctx.stroke();
 
   // Boot / foot
@@ -577,6 +599,17 @@ export function drawDetailedSurvivor(
   const screen = worldToScreen(survivor.pos, camera, viewW, viewH, zoom);
   const s = zoom;
 
+  const defaultAppearance = survivor.isBot
+    ? DEFAULT_ALLY_APPEARANCE
+    : DEFAULT_PLAYER_APPEARANCE;
+  const appearance = {
+    skinColor: survivor.appearance?.skinColor || defaultAppearance.skinColor,
+    hairColor: survivor.appearance?.hairColor || defaultAppearance.hairColor,
+    jacketColor: survivor.appearance?.jacketColor || defaultAppearance.jacketColor,
+    pantsColor: survivor.appearance?.pantsColor || defaultAppearance.pantsColor,
+    packColor: survivor.appearance?.packColor || defaultAppearance.packColor,
+  };
+
   if (!survivor.alive) {
     // Fallen silhouette
     ctx.save();
@@ -586,9 +619,9 @@ export function drawDetailedSurvivor(
     ctx.ellipse(0, 2 * s, 14 * s, 6 * s, 0.25, 0, Math.PI * 2);
     ctx.fill();
     ctx.rotate(0.32);
-    ctx.fillStyle = survivor.isBot ? '#5a4731' : '#2f4354';
+    ctx.fillStyle = shadeHex(appearance.jacketColor, 0.78);
     ctx.fillRect(-10 * s, -4 * s, 18 * s, 8 * s);
-    ctx.fillStyle = '#a88c74';
+    ctx.fillStyle = shadeHex(appearance.skinColor, 0.85);
     ctx.beginPath();
     ctx.arc(10 * s, 0, 4.2 * s, 0, Math.PI * 2);
     ctx.fill();
@@ -627,19 +660,17 @@ export function drawDetailedSurvivor(
   const leanX = (isStealth ? 2.6 : isCrouch ? 1.8 : 0) * Math.sign(facingX || 1) * s;
   const bobY = isMoving ? Math.abs(Math.sin(walkCycle)) * 1.4 * speedNorm * s : Math.sin(time * 2.2) * 0.4 * s;
 
-  // Palette (realistic muted survival gear)
-  const jacketColor = survivor.isBot ? '#6e5638' : '#3b5368';
-  const jacketHighlight = survivor.isBot ? '#876b48' : '#4f6d87';
-  const jacketShadow = survivor.isBot ? '#4a3924' : '#263746';
-  const pantsColor = survivor.isBot ? '#3e3d36' : '#343a40';
-  const pantsShadow = '#202428';
-  const packColor = survivor.isBot ? '#5a432b' : '#485038';
-  const packShadow = survivor.isBot ? '#3c2c1b' : '#303624';
-  const h = hashString(survivor.id);
-  const skinTones = ['#d2ab8b', '#c49675', '#dfb99a', '#b58463'];
-  const hairTones = ['#2a2018', '#3c2a1e', '#1f1d1b', '#4a3626'];
-  const skinColor = skinTones[h % skinTones.length];
-  const hairColor = hairTones[(h >>> 4) % hairTones.length];
+  // Palette from survivor.appearance with safe fallback & derived 2-tone shades
+  const jacketColor = appearance.jacketColor;
+  const jacketHighlight = shadeHex(jacketColor, 1.24);
+  const jacketShadow = shadeHex(jacketColor, 0.68);
+  const pantsColor = appearance.pantsColor;
+  const pantsShadow = shadeHex(pantsColor, 0.66);
+  const packColor = appearance.packColor;
+  const packShadow = shadeHex(packColor, 0.68);
+  const skinColor = appearance.skinColor;
+  const neckColor = shadeHex(skinColor, 0.78);
+  const hairColor = appearance.hairColor;
 
   const hasMagBoots =
     hasItem(survivor, 'bota_magnetica') || survivor.abilities.magnetic_boots.active;
@@ -687,6 +718,12 @@ export function drawDetailedSurvivor(
     ctx.roundRect(bpX - 5.2 * s, shoulderY + 0.8 * s, 10.4 * s, 11.2 * s, 2.2 * s);
     ctx.fill();
     ctx.stroke();
+
+    // Subtle side pocket & metallic strap buckle peeking out
+    ctx.fillStyle = packColor;
+    ctx.fillRect(bpX - 4.6 * s, shoulderY + 4.4 * s, 9.2 * s, 5.2 * s);
+    ctx.fillStyle = '#9aa4ad';
+    ctx.fillRect(bpX + (facingX >= 0 ? -4.2 : 3.0) * s, shoulderY + 5.6 * s, 1.3 * s, 1.3 * s);
   }
 
   // 5. Articulated legs
@@ -722,6 +759,14 @@ export function drawDetailedSurvivor(
   ctx.fill();
   ctx.strokeStyle = '#14191e';
   ctx.lineWidth = 1.0 * s;
+  ctx.stroke();
+
+  // Subtle shoulder rim light for crisp 2.5D separation
+  ctx.strokeStyle = 'rgba(226, 236, 245, 0.24)';
+  ctx.lineWidth = 1.15 * s;
+  ctx.beginPath();
+  ctx.moveTo(torsoX - 7.3 * s, shoulderY + 0.55 * s);
+  ctx.lineTo(torsoX + 7.3 * s, shoulderY + 0.55 * s);
   ctx.stroke();
 
   // Jacket collar
@@ -767,18 +812,29 @@ export function drawDetailedSurvivor(
     ctx.fill();
     ctx.stroke();
 
-    // Top bedroll flap & buckle straps
+    // Top bedroll flap, lower pocket & buckle straps
     ctx.fillStyle = packShadow;
     ctx.fillRect(torsoX - 5.2 * s, shoulderY + 1.6 * s, 10.4 * s, 3.0 * s);
+    ctx.fillStyle = shadeHex(packColor, 0.88);
+    ctx.beginPath();
+    ctx.roundRect(torsoX - 4.0 * s, shoulderY + 6.4 * s, 8.0 * s, 4.4 * s, 1.1 * s);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(20, 22, 18, 0.65)';
+    ctx.lineWidth = 0.65 * s;
+    ctx.stroke();
     ctx.fillStyle = '#242420';
     ctx.fillRect(torsoX - 3.0 * s, shoulderY + 4.5 * s, 1.2 * s, 6.5 * s);
     ctx.fillRect(torsoX + 1.8 * s, shoulderY + 4.5 * s, 1.2 * s, 6.5 * s);
+    // Metallic buckles
+    ctx.fillStyle = '#b6c0c9';
+    ctx.fillRect(torsoX - 3.1 * s, shoulderY + 4.2 * s, 1.4 * s, 1.1 * s);
+    ctx.fillRect(torsoX + 1.7 * s, shoulderY + 4.2 * s, 1.4 * s, 1.1 * s);
   }
 
   // 9. Head & Hair (realistic human proportion, not oversized)
   ctx.save();
   // Neck
-  ctx.fillStyle = '#9c785c';
+  ctx.fillStyle = neckColor;
   ctx.fillRect(headX - 2.0 * s, shoulderY - 2.4 * s, 4.0 * s, 3.2 * s);
 
   // Cranium / face
@@ -1033,17 +1089,29 @@ export function drawDetailedZombie(
     ctx.fill();
   }
 
-  // Hollow dark eyes / spitter acid mouth glow
+  // Hollow dark eyes with pale necrotic glint / spitter acid mouth glow
   if (facingY > -0.35) {
     const ex = headX + facingX * 1.6 * s;
-    ctx.fillStyle = '#181a16';
-    ctx.fillRect(ex - 1.7 * s, headY - 0.3 * s, 1.2 * s, 1.1 * s);
-    ctx.fillRect(ex + 0.6 * s, headY - 0.3 * s, 1.2 * s, 1.1 * s);
+    ctx.fillStyle = '#141713';
+    ctx.fillRect(ex - 1.7 * s, headY - 0.3 * s, 1.25 * s, 1.15 * s);
+    ctx.fillRect(ex + 0.6 * s, headY - 0.3 * s, 1.25 * s, 1.15 * s);
+    // Pale dead eyes
+    ctx.fillStyle = isSpitter
+      ? 'rgba(186, 238, 102, 0.85)'
+      : isAnchored
+        ? 'rgba(125, 211, 252, 0.82)'
+        : 'rgba(218, 224, 210, 0.72)';
+    ctx.fillRect(ex - 1.35 * s, headY - 0.05 * s, 0.6 * s, 0.6 * s);
+    ctx.fillRect(ex + 0.9 * s, headY - 0.05 * s, 0.6 * s, 0.6 * s);
     if (isSpitter) {
       ctx.fillStyle = 'rgba(132, 204, 22, 0.82)';
       ctx.beginPath();
       ctx.arc(ex, headY + 2.2 * s, 1.2 * s, 0, Math.PI * 2);
       ctx.fill();
+    } else {
+      // Dark bruised jaw line / dried blood detail
+      ctx.fillStyle = 'rgba(74, 18, 18, 0.55)';
+      ctx.fillRect(ex - 0.9 * s, headY + 2.1 * s, 1.9 * s, 0.85 * s);
     }
   }
 
