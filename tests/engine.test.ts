@@ -1,0 +1,302 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  applyAction,
+  computeBlackHolePull,
+  createInitialState,
+  createItem,
+  createRng,
+  getBuildingAtWorldPos,
+  getUpgradeCost,
+  hashSeed,
+  isWorldPosInsideBuilding,
+  stepSimulation,
+  tileToWorld,
+  worldToTile,
+  type BlackHoleField,
+  type PlayerInput,
+} from '../src/engine';
+
+const IDLE_INPUT: PlayerInput = {
+  move: { x: 0, y: 0 },
+  aimWorld: { x: 0, y: 0 },
+  primaryAttack: false,
+  interact: false,
+  actions: [],
+};
+
+describe('engine deterministic RNG', () => {
+  it('produces identical sequences for identical seeds', () => {
+    const h1 = hashSeed('issue-zero-seed');
+    const h2 = hashSeed('issue-zero-seed');
+    const h3 = hashSeed('other-seed');
+
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
+
+    const a = createRng(h1);
+    const b = createRng(h2);
+    expect([a.next(), a.nextInt(1, 100), a.pick(['x', 'y', 'z'])]).toEqual([
+      b.next(),
+      b.nextInt(1, 100),
+      b.pick(['x', 'y', 'z']),
+    ]);
+    expect(a.getState()).toBe(b.getState());
+  });
+});
+
+describe('map & buildings', () => {
+  it('creates 36x36 neighborhood with 5 enterable buildings and starter loot', () => {
+    const state = createInitialState('map-test', 1);
+    expect(state.map.width).toBe(36);
+    expect(state.map.height).toBe(36);
+    expect(state.map.tileSize).toBe(48);
+    expect(state.map.buildings.length).toBe(5);
+
+    const casaAzul = state.map.buildings.find((b) => b.id === 'casa_azul')!;
+    const interiorPos = tileToWorld(
+      { x: casaAzul.bounds.x + 2, y: casaAzul.bounds.y + 2 },
+      state.map.tileSize,
+    );
+    expect(worldToTile(interiorPos, state.map.tileSize)).toEqual({
+      x: casaAzul.bounds.x + 2,
+      y: casaAzul.bounds.y + 2,
+    });
+    expect(getBuildingAtWorldPos(state.map, interiorPos)?.id).toBe('casa_azul');
+    expect(isWorldPosInsideBuilding(state.map, interiorPos)?.id).toBe('casa_azul');
+
+    const streetPos = tileToWorld({ x: 18, y: 18 }, state.map.tileSize);
+    expect(isWorldPosInsideBuilding(state.map, streetPos)).toBeNull();
+  });
+});
+
+describe('Zero-to-Hero parity & emergent progression', () => {
+  it('starts both survivors equal, slow, fragile, with all abilities locked', () => {
+    const state = createInitialState('parity-test', 1);
+    const [player, ally] = state.survivors;
+
+    expect(player.hp).toBe(ally.hp);
+    expect(player.maxHp).toBe(ally.maxHp);
+    expect(player.baseSpeed).toBe(ally.baseSpeed);
+    expect(player.stats).toEqual(ally.stats);
+    expect(player.money).toBe(ally.money);
+    expect(Object.values(player.abilities).every((a) => !a.unlocked)).toBe(true);
+    expect(Object.values(ally.abilities).every((a) => !a.unlocked)).toBe(true);
+  });
+
+  it('unlocks black_hole, engineering abilities, and druid_heal_thorns via books and gear', () => {
+    let state = createInitialState('unlock-test', 1);
+    const player = state.survivors[0];
+
+    const physBook = createItem('livro_fisica_1', 'uid_phys');
+    const engBook = createItem('manual_engenharia_1', 'uid_eng');
+    const cloak = createItem('capa_mago', 'uid_cloak');
+    const ring = createItem('anel_magia', 'uid_ring');
+    player.inventory.push(physBook, engBook, cloak, ring);
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_phys' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_eng' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_cloak' });
+    expect(state.survivors[0].abilities.druid_heal_thorns.unlocked).toBe(false);
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_ring' });
+    const updated = state.survivors[0];
+    expect(updated.abilities.black_hole.unlocked).toBe(true);
+    expect(updated.abilities.magnetic_boots.unlocked).toBe(true);
+    expect(updated.abilities.deploy_turret.unlocked).toBe(true);
+    expect(updated.abilities.deploy_extractor.unlocked).toBe(true);
+    expect(updated.abilities.druid_heal_thorns.unlocked).toBe(true);
+  });
+});
+
+describe('weapon mastery', () => {
+  it('increases mastery for m4a4 and espada_longa during combat', () => {
+    let state = createInitialState('mastery-test', 1);
+    state = applyAction(state, { type: 'startNight' });
+
+    // Place a zombie right next to player
+    const player = state.survivors[0];
+    player.equipped.weapon = createItem('espada_longa', 'uid_sword');
+    state.zombies.push({
+      id: 'z_test_1',
+      kind: 'walker',
+      pos: { x: player.pos.x + 28, y: player.pos.y },
+      vel: { x: 0, y: 0 },
+      hp: 60,
+      maxHp: 60,
+      speed: 0,
+      damage: 0,
+      radius: 13,
+      slowTimer: 0,
+      attackCooldown: 10,
+      xpValue: 10,
+      scoreValue: 15,
+      color: '#6b8e4e',
+    });
+
+    state = stepSimulation(
+      state,
+      {
+        move: { x: 0, y: 0 },
+        aimWorld: { x: player.pos.x + 28, y: player.pos.y },
+        primaryAttack: true,
+        interact: false,
+        actions: [],
+      },
+      0.016,
+    );
+    expect((state.survivors[0].weaponMastery.espada_longa ?? 0)).toBeGreaterThan(0);
+
+    // Switch to M4A4 and fire
+    state.survivors[0].equipped.weapon = createItem('m4a4', 'uid_m4');
+    state.survivors[0].attackCooldown = 0;
+    state = stepSimulation(
+      state,
+      {
+        move: { x: 0, y: 0 },
+        aimWorld: { x: player.pos.x + 100, y: player.pos.y },
+        primaryAttack: true,
+        interact: false,
+        actions: [],
+      },
+      0.016,
+    );
+    expect((state.survivors[0].weaponMastery.m4a4 ?? 0)).toBeGreaterThan(0);
+  });
+});
+
+describe('Black Hole vs. Magnetic Boots vector physics', () => {
+  const baseHole: BlackHoleField = {
+    id: 'bh_1',
+    ownerId: 'player',
+    pos: { x: 500, y: 500 },
+    level: 2,
+    radius: 200,
+    pullStrength: 100,
+    damagePerSec: 15,
+    ttl: 5,
+    maxTtl: 5,
+  };
+
+  it('pulls unanchored entity toward center', () => {
+    const res = computeBlackHolePull({ x: 580, y: 500 }, 14, baseHole, false, 0);
+    expect(res.netPull).toBeGreaterThan(0);
+    expect(res.delta.x).toBeLessThan(0);
+    expect(res.savedByBoots).toBe(false);
+    expect(res.wasDraggedDespiteBoots).toBe(false);
+  });
+
+  it('anchors safely when bootsActive && bootsLevel >= blackHole.level', () => {
+    const equal = computeBlackHolePull({ x: 580, y: 500 }, 14, baseHole, true, 2);
+    expect(equal.netPull).toBe(0);
+    expect(equal.savedByBoots).toBe(true);
+    expect(equal.wasDraggedDespiteBoots).toBe(false);
+    expect(equal.anchorMagnitude).toBeGreaterThanOrEqual(equal.pullMagnitude);
+
+    const higher = computeBlackHolePull({ x: 580, y: 500 }, 14, baseHole, true, 4);
+    expect(higher.netPull).toBe(0);
+    expect(higher.savedByBoots).toBe(true);
+  });
+
+  it('drags despite boots when blackHole.level > bootsLevel', () => {
+    const outleveled = computeBlackHolePull({ x: 580, y: 500 }, 14, baseHole, true, 1);
+    expect(outleveled.netPull).toBeGreaterThan(0);
+    expect(outleveled.savedByBoots).toBe(false);
+    expect(outleveled.wasDraggedDespiteBoots).toBe(true);
+    expect(outleveled.delta.x).toBeLessThan(0);
+  });
+});
+
+describe('real-time item transfer & upgrades', () => {
+  it('transfers an item from player to ally in real time', () => {
+    let state = createInitialState('transfer-test', 1);
+    state.survivors[0].inventory.push(createItem('bota_magnetica', 'uid_boots'));
+
+    state = applyAction(state, {
+      type: 'transferItem',
+      fromId: 'player',
+      toId: 'ally',
+      itemUid: 'uid_boots',
+    });
+
+    expect(state.survivors[0].inventory.find((i) => i.uid === 'uid_boots')).toBeUndefined();
+    expect(state.survivors[1].inventory.find((i) => i.uid === 'uid_boots')).toBeDefined();
+  });
+
+  it('calculates upgrade costs and upgrades stats and unlocked abilities', () => {
+    let state = createInitialState('upgrade-test', 1);
+    state.survivors[0].money = 500;
+    state.survivors[0].abilities.black_hole.unlocked = true;
+    state.survivors[0].abilities.black_hole.level = 1;
+
+    const strCost = getUpgradeCost(state.survivors[0], 'strength');
+    state = applyAction(state, { type: 'buyUpgrade', survivorId: 'player', target: 'strength' });
+    expect(state.survivors[0].stats.strength).toBe(2);
+    expect(state.survivors[0].money).toBe(500 - strCost);
+
+    const bhCost = getUpgradeCost(state.survivors[0], 'black_hole');
+    state = applyAction(state, { type: 'buyUpgrade', survivorId: 'player', target: 'black_hole' });
+    expect(state.survivors[0].abilities.black_hole.level).toBe(2);
+    expect(state.survivors[0].money).toBe(500 - strCost - bhCost);
+  });
+});
+
+describe('edition loop: Day -> Night -> Intermission -> NextPage / Extract', () => {
+  it('awards money & computes MVP on night clear, then advances edition or extracts', () => {
+    let state = createInitialState('loop-test', 1);
+    state = applyAction(state, { type: 'startNight' });
+    expect(state.phase).toBe('night');
+
+    // Clear the wave deterministically
+    state.nightSpawnRemaining = 0;
+    state.zombies = [];
+    state.survivors[0].roleScore.rangedDps = 120;
+    const preMoney = state.survivors[0].money;
+
+    state = stepSimulation(state, IDLE_INPUT, 0.016);
+    expect(state.phase).toBe('intermission');
+    expect(state.lastIssueSummary).not.toBeNull();
+    expect(state.lastIssueSummary?.mvpId).toBe('player');
+    expect(state.survivors[0].money).toBeGreaterThan(preMoney);
+
+    const nextPageState = applyAction(state, { type: 'chooseNextPage', multiplier: 2 });
+    expect(nextPageState.editionNumber).toBe(2);
+    expect(nextPageState.riskMultiplier).toBe(2);
+    expect(nextPageState.phase).toBe('day');
+
+    const extractedState = applyAction(state, { type: 'chooseExtract' });
+    expect(extractedState.phase).toBe('extracted');
+    expect(extractedState.bankTotal).toBeGreaterThan(0);
+    expect(extractedState.lastIssueSummary?.extracted).toBe(true);
+  });
+});
+
+describe('engine purity (zero DOM / Canvas / WebAudio)', () => {
+  it('contains no browser API references inside src/engine/', () => {
+    const engineDir = path.join(process.cwd(), 'src', 'engine');
+    const files = fs.readdirSync(engineDir).filter((f) => f.endsWith('.ts'));
+    const forbidden = [
+      /\bwindow\b/,
+      /\bdocument\b/,
+      /\bHTMLCanvasElement\b/,
+      /\bCanvasRenderingContext2D\b/,
+      /\bAudioContext\b/,
+      /\brequestAnimationFrame\b/,
+    ];
+    const violations: string[] = [];
+
+    for (const file of files) {
+      const raw = fs.readFileSync(path.join(engineDir, file), 'utf8');
+      const content = raw
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '');
+      for (const re of forbidden) {
+        if (re.test(content)) {
+          violations.push(`${file}: matched ${re}`);
+        }
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+});
