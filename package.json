@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "check:assets": "node scripts/check-assets.mjs"
+    "check:assets": "node scripts/check-assets.mjs",
+    "play": "node scripts/launch-issue-zero.mjs"
   },
   "dependencies": {
     "easystarjs": "^0.4.4",
