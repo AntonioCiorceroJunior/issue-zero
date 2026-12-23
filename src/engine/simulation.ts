@@ -95,6 +95,9 @@ function createZeroToHeroSurvivor(
     attackCooldown: 0,
     alive: true,
     color,
+    stance: 'normal',
+    noiseRadius: 200,
+    stepDistanceAcc: 0,
   };
 }
 
@@ -138,6 +141,7 @@ function cloneState(state: GameState): GameState {
     extractors: state.extractors.map((ex) => ({ ...ex, pos: { ...ex.pos } })),
     projectiles: state.projectiles.map((p) => ({ ...p, pos: { ...p.pos }, vel: { ...p.vel } })),
     events: state.events.map((e) => ({ ...e, pos: { ...e.pos } })),
+    soundEvents: state.soundEvents.map((se) => ({ ...se, pos: { ...se.pos } })),
     metrics: {
       ...state.metrics,
       damageDealtBySurvivor: { ...state.metrics.damageDealtBySurvivor },
@@ -218,6 +222,7 @@ export function createInitialState(
     extractors: [],
     projectiles: [],
     events: [],
+    soundEvents: [],
     baseHp: BASE_HP,
     baseMaxHp: BASE_HP,
     nextEntityId: 1,

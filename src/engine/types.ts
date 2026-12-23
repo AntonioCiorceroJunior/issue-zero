@@ -6,6 +6,41 @@ export interface Vec2 {
   y: number;
 }
 
+export type MovementStance = 'normal' | 'stealth' | 'crouch';
+
+export type SoundCueId =
+  | 'weapon_unarmed'
+  | 'weapon_m4a4'
+  | 'weapon_espada_longa'
+  | 'step_street'
+  | 'step_grass'
+  | 'step_floor'
+  | 'crouch_toggle'
+  | 'black_hole_cast'
+  | 'boot_on'
+  | 'boot_off'
+  | 'magic_cloak_equip'
+  | 'magic_heal_thorns'
+  | 'book_study'
+  | 'machine_on'
+  | 'machine_off'
+  | 'turret_shot'
+  | 'zombie_hit'
+  | 'zombie_death'
+  | 'zombie_spit'
+  | 'zombie_attack'
+  | 'mine_hit'
+  | 'loot_pickup'
+  | 'page_flip'
+  | 'alert';
+
+export interface SoundEvent {
+  id: number;
+  cue: SoundCueId;
+  pos: Vec2;
+  volume?: number;
+}
+
 export type TileType =
   | 'street'
   | 'grass'
@@ -125,6 +160,9 @@ export interface SurvivorState {
   attackCooldown: number;
   alive: boolean;
   color: string;
+  stance: MovementStance;
+  noiseRadius: number;
+  stepDistanceAcc: number;
 }
 
 export type ZombieKind =
@@ -364,6 +402,7 @@ export interface GameState {
   extractors: ExtractorEntity[];
   projectiles: Projectile[];
   events: FloatingEvent[];
+  soundEvents: SoundEvent[];
   baseHp: number;
   baseMaxHp: number;
   nextEntityId: number;
@@ -399,6 +438,8 @@ export interface PlayerInput {
   primaryAttack: boolean;
   interact: boolean;
   actions: GameAction[];
+  stealth?: boolean;
+  crouch?: boolean;
 }
 
 export const ROLE_LABELS_PT: Record<RoleKey, string> = {

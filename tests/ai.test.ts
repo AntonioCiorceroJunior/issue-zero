@@ -48,6 +48,9 @@ function makeSurvivor(overrides: Partial<SurvivorState> & { id: string }): Survi
     attackCooldown: 0,
     alive: true,
     color: '#ff5252',
+    stance: 'normal',
+    noiseRadius: 200,
+    stepDistanceAcc: 0,
     ...overrides,
   };
 }
@@ -86,6 +89,7 @@ function makeBaseState(overrides?: Partial<GameState>): GameState {
     extractors: [],
     projectiles: [],
     events: [],
+    soundEvents: [],
     baseHp: 200,
     baseMaxHp: 200,
     nextEntityId: 10,
