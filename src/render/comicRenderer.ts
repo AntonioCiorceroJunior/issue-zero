@@ -876,18 +876,46 @@ export class ComicRenderer {
       ctx.stroke();
     }
 
-    // Torso
+    // Reduced noise radius dotted ring for stealth/crouch
+    const isStealth = s.stance === 'stealth';
+    const isCrouch = s.stance === 'crouch';
+    if (s.alive && (isStealth || isCrouch)) {
+      const rx = Math.max(18, s.noiseRadius * this.zoom * 1.15);
+      const ry = rx * 0.5;
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(sc.x, sc.y + 2, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fillStyle = isCrouch
+        ? 'rgba(217, 155, 38, 0.08)'
+        : 'rgba(0, 180, 216, 0.07)';
+      ctx.fill();
+      ctx.strokeStyle = isCrouch
+        ? 'rgba(217, 155, 38, 0.7)'
+        : 'rgba(0, 180, 216, 0.65)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 5]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Torso (slightly lower/more compact when crouched)
+    const torsoX = isCrouch ? sc.x - 11 : sc.x - 10;
+    const torsoY = isCrouch ? sc.y - 20 : sc.y - 26;
+    const torsoW = isCrouch ? 22 : 20;
+    const torsoH = isCrouch ? 18 : 24;
     ctx.fillStyle = s.color;
     ctx.strokeStyle = '#111111';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(sc.x - 10, sc.y - 26, 20, 24, 6);
+    ctx.roundRect(torsoX, torsoY, torsoW, torsoH, 6);
     ctx.fill();
     ctx.stroke();
 
     // Head
+    const headY = isCrouch ? sc.y - 27 : sc.y - 34;
     ctx.beginPath();
-    ctx.arc(sc.x, sc.y - 34, 9.5, 0, Math.PI * 2);
+    ctx.arc(sc.x, headY, 9.5, 0, Math.PI * 2);
     ctx.fillStyle = '#ffe5c4';
     ctx.fill();
     ctx.stroke();
@@ -899,31 +927,56 @@ export class ComicRenderer {
     const dx = fx / flen;
     const dy = fy / flen;
     const weaponId = s.equipped.weapon?.id;
+    const weaponBaseY = isCrouch ? sc.y - 12 : sc.y - 17;
     ctx.strokeStyle = weaponId === 'espada_longa' ? '#e9ecef' : '#222222';
     ctx.lineWidth = weaponId === 'espada_longa' ? 4 : 5;
     ctx.beginPath();
-    ctx.moveTo(sc.x + dx * 6, sc.y - 17 + dy * 4);
+    ctx.moveTo(sc.x + dx * 6, weaponBaseY + dy * 4);
     ctx.lineTo(
       sc.x + dx * (weaponId === 'espada_longa' ? 28 : 22),
-      sc.y - 17 + dy * (weaponId === 'espada_longa' ? 22 : 16),
+      weaponBaseY + dy * (weaponId === 'espada_longa' ? 22 : 16),
     );
     ctx.stroke();
 
     // HP bar above head
+    const hpBarY = isCrouch ? sc.y - 47 : sc.y - 54;
     const hpRatio = Math.max(0, Math.min(1, s.hp / Math.max(1, s.maxHp)));
     ctx.fillStyle = '#111111';
-    ctx.fillRect(sc.x - 18, sc.y - 54, 36, 7);
+    ctx.fillRect(sc.x - 18, hpBarY, 36, 7);
     ctx.fillStyle = hpRatio > 0.45 ? '#2a9d8f' : '#e63946';
-    ctx.fillRect(sc.x - 17, sc.y - 53, 34 * hpRatio, 5);
+    ctx.fillRect(sc.x - 17, hpBarY + 1, 34 * hpRatio, 5);
 
     // Name tag
+    const nameY = hpBarY - 5;
     ctx.font = '900 10px "Trebuchet MS", sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 3;
     ctx.strokeStyle = '#111111';
-    ctx.strokeText(s.name, sc.x, sc.y - 59);
+    ctx.strokeText(s.name, sc.x, nameY);
     ctx.fillStyle = s.isBot ? '#ffd43b' : '#ffffff';
-    ctx.fillText(s.name, sc.x, sc.y - 59);
+    ctx.fillText(s.name, sc.x, nameY);
+
+    // Compact stance pill above nameplate when stealth/crouch is active
+    if (s.alive && (isStealth || isCrouch)) {
+      const tag = isCrouch ? 'AGACHADO' : 'STEALTH';
+      ctx.font = '900 9px "Trebuchet MS", sans-serif';
+      const padX = 5;
+      const tagW = ctx.measureText(tag).width + padX * 2;
+      const tagH = 13;
+      const tagX = sc.x - tagW * 0.5;
+      const tagY = nameY - 22;
+      ctx.fillStyle = isCrouch ? '#ffe08a' : '#caf0f8';
+      ctx.strokeStyle = '#111111';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(tagX, tagY, tagW, tagH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#111111';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, sc.x, tagY + tagH * 0.5 + 0.5);
+      ctx.textBaseline = 'alphabetic';
+    }
 
     ctx.restore();
   }
