@@ -73,3 +73,55 @@ As correções foram divididas em 3 worktrees Git isolados:
 3. `feat/real-sfx` (`Squad 2 Audio`): `AUDIO-01` (SFX reais CC0 1.0 não-vocais + manifesto + loader Web Audio).
 
 Após o merge na `main`, a suíte completa (`typecheck`, `vitest`, `check:assets`, `build`) e o **teste E2E no Chrome headless** serão re-executados, atualizando este relatório com o status final pós-correções.
+
+---
+
+## 5. Resultado Pós-Correções & Revalidação Final
+
+- **Branch final:** `main` (`79cf14e`)
+- **Commits integrados:**
+  - `5b2f0bc` (`feat/fix-engine`, merge `5a6e67f`): `fix(engine,ai): resolve BUG-03, BUG-04, BUG-10, BUG-12 and E2E-05 with regression tests`
+  - `ff935cb` (`feat/fix-ui`, merge `e5b6b36`): `fix(ui,render): resolve BUG-01..02,04..09,11,13 and E2E-01..04`
+  - `edd0ec6` (`feat/real-sfx`, merge `79cf14e`): `feat(audio): replace synthetic beeps with real CC0 non-vocal SFX`
+
+### 5.1. Status Atualizado dos Achados
+
+| ID | Status Final | Observação |
+|---|---|---|
+| `BUG-01` | **CORRIGIDO E VERIFICADO** | Estabilidade de DOM do modal confirmada no E2E (`headingSameNode: true`). |
+| `BUG-02` | **CORRIGIDO E VERIFICADO** | Botão na loja exibe `"Requer livro/item"` desabilitado quando `!ab.unlocked`. |
+| `BUG-03` | **CORRIGIDO E VERIFICADO** | Rate-limit aplicado ao incremento de `friendlyPullIncidents`; coberto por regressão. |
+| `BUG-04` | **CORRIGIDO E VERIFICADO** | Limpeza de estado em `chooseNextPage` e chamada de `evaluateDirectorPlan` ao fim natural do Dia. |
+| `BUG-05` | **CORRIGIDO E VERIFICADO** | `triggerAbility()` valida estado, fase, desbloqueio e cooldown antes de SFX/shake. |
+| `BUG-06` | **CORRIGIDO E VERIFICADO** | Atalhos `n`, `e` e `1–4` respeitam modal aberto e fase ativa. |
+| `BUG-07` | **CORRIGIDO E VERIFICADO** | `rc.polygon()` com `seed` fixo elimina flicker nas hachuras dos telhados. |
+| `BUG-08` | **CORRIGIDO E VERIFICADO** | Botão `"Vender"` exibido na UI para itens vendáveis (`ore`/`material`). |
+| `BUG-09` | **CORRIGIDO E VERIFICADO** | Callbacks de Inventário/Loja só tocam SFX após confirmação de mudança de estado. |
+| `BUG-10` | **CORRIGIDO E VERIFICADO** | Transferência de equipamento reavalia desbloqueios dependentes sem duplicar habilidades. |
+| `BUG-11` | **CORRIGIDO E VERIFICADO** | HUD exibe contador real durante a noite (`NOITE • 11 zumbis`). |
+| `BUG-12` | **CORRIGIDO E VERIFICADO** | `gameover` preenche `state.lastIssueSummary` corretamente; coberto por regressão. |
+| `BUG-13` | **CORRIGIDO E VERIFICADO** | Screen shake duplicado removido no cast de Buraco Negro do jogador. |
+| `BUG-14` | **DOCUMENTADO (opcional)** | Mantido como nota de design opcional (tiles `ore` caminháveis antes de minerar). |
+| `E2E-01` | **CORRIGIDO E VERIFICADO** | Favicon SVG inline adicionado; `0` HTTP `>= 400` no carregamento. |
+| `E2E-02` | **CORRIGIDO E VERIFICADO** | Rótulo `Livro de Física Vol. 1` renderizado sem corte no mapa (confirmado em screenshot). |
+| `E2E-03` | **CORRIGIDO E VERIFICADO** | Pílula/rótulo do telhado nítido e sem sobreposição visual indevida (confirmado em screenshot). |
+| `E2E-04` | **CORRIGIDO E VERIFICADO** | Espaçamento ajustado nos badges `[1–4]` dos slots inferiores (confirmado em screenshot). |
+| `E2E-05` | **CORRIGIDO E VERIFICADO** | Condição do banner do Diretor corrigida e revalidada no E2E ao vivo. |
+| `AUDIO-01` | **CORRIGIDO E VERIFICADO** | 100% dos osciladores substituídos por 11 SFX reais CC0-1.0 não-vocais. |
+
+### 5.2. Resumo dos SFX Reais CC0-1.0 (`AUDIO-01`)
+
+- **Quantidade:** 11 arquivos `.ogg` não-vocais em `public/assets/sfx/` (copiados para `dist/assets/sfx/` no build).
+- **Origem/Licença:** pacotes oficiais **Kenney.nl** sob **CC0-1.0** (*Sci-Fi Sounds*, *RPG Audio*, *Impact Sounds*, *Interface Sounds*).
+- **Rastreabilidade:** todos os 11 assets estão registrados em `docs/ASSET_MANIFEST.csv`.
+- **Carregamento:** `fetch` + `decodeAudioData` via Web Audio API (**zero osciladores**, **zero TTS/voz**).
+
+### 5.3. Saídas Finais de Validação
+
+| Verificação | Resultado | Detalhes |
+|---|---|---|
+| `npm run typecheck` | **PASS** | Exit `0`. |
+| `npm test` (Vitest) | **PASS** | **3/3 arquivos, 26/26 testes** (`272ms`). |
+| `npm run check:assets` | **PASS** | `11 registered asset(s)`. |
+| `npm run build` | **PASS** | `dist/assets/index-xBgFW2Ut.js` (`113.13 kB`), todos os 11 `.ogg` em `dist/assets/sfx/`. |
+| Chrome Headless E2E (`http://localhost:5173`) | **PASS** | **0 `console.error`, 0 `console.warn`, 0 `pageerror`, 0 HTTP >= 400**; **11/11** `/assets/sfx/*.ogg` retornaram **HTTP 200**; Shop `BUG-02` (`"Requer livro/item"` desabilitado) PASS; estabilidade DOM do modal `BUG-01` (`headingSameNode: true`) PASS; `NOITE • 11 zumbis` `BUG-11` PASS; banner do Diretor `E2E-05` PASS; screenshots visuais (`Livro de Física Vol. 1` sem corte, pílula do telhado nítida, badges `[1–4]` espaçados) PASS; toggle mudo `M` PASS. |
