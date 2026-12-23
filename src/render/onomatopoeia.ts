@@ -8,37 +8,50 @@ function hashAngle(seed: string): number {
   for (let i = 0; i < seed.length; i++) {
     h = (h * 31 + seed.charCodeAt(i)) | 0;
   }
-  return ((h % 21) - 10) * 0.018;
+  return ((h % 13) - 6) * 0.012;
 }
 
-function drawStarburst(
-  ctx: CanvasRenderingContext2D,
-  rx: number,
-  ry: number,
-  spikes: number,
-  fill: string,
-): void {
-  ctx.beginPath();
-  for (let i = 0; i < spikes * 2; i++) {
-    const angle = (i * Math.PI) / spikes;
-    const isOuter = i % 2 === 0;
-    const rFactor = isOuter ? 1.08 : 0.72;
-    const px = Math.cos(angle) * rx * rFactor;
-    const py = Math.sin(angle) * ry * rFactor;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
+/** Map bright/cartoon colors into a restrained survival-horror graphic novel palette. */
+function resolveMatureColor(ev: FloatingEvent): string {
+  switch (ev.kind) {
+    case 'damage':
+      return '#a83232'; // muted dark crimson
+    case 'heal':
+      return '#739a40'; // muted moss/acid green
+    case 'loot':
+      return '#c88a32'; // oxidized amber
+    case 'black_hole_friendly_pull':
+      return '#8a73b8'; // dusky violet
+    case 'levelup':
+      return '#d9a441'; // warm brass amber
+    case 'transfer':
+      return '#5da2b8'; // cold slate cyan
+    case 'system':
+      return '#cfc6b8'; // bone grey
+    case 'onomatopoeia': {
+      const upper = ev.text.toUpperCase();
+      if (upper.includes('BOOM') || upper.includes('CRIT') || upper.includes('CRÍT')) {
+        return '#b83b32';
+      }
+      if (upper.includes('SLASH') || upper.includes('CLANG')) {
+        return '#e2dcd0'; // bone white
+      }
+      if (upper.includes('ZAP') || upper.includes('BOOT') || upper.includes('MAG')) {
+        return '#67a9bd'; // cold cyan
+      }
+      if (upper.includes('SPIT') || upper.includes('ÁCIDO') || upper.includes('ACID')) {
+        return '#82a83c'; // acid green
+      }
+      return ev.color ? '#d4b475' : '#e2dcd0';
+    }
+    default:
+      return ev.color || '#e2dcd0';
   }
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = '#111111';
-  ctx.stroke();
 }
 
 /**
- * Renders comic-book floating events and punchy HQ onomatopoeias
- * (`BOOM!`, `SLASH!`, `ZAP!`, `VOOOSH!`, `HEAL!`, `CLANG!`, `PULL!`).
+ * Renders restrained, adult graphic-novel floating events and gritty
+ * survival-horror onomatopoeias (*The Walking Dead* aesthetic).
  */
 export function drawOnomatopoeias(
   ctx: CanvasRenderingContext2D,
@@ -53,19 +66,19 @@ export function drawOnomatopoeias(
     const progress = 1 - ev.ttl / ev.maxTtl;
     const screen = worldToScreen(ev.pos, camera, viewW, viewH, zoom);
 
-    // Pop-in elastic scale, hold, then shrink out.
+    // Quick taut pop-in, steady hold, crisp fade out.
     let popScale = 1;
-    if (progress < 0.14) {
-      const t = progress / 0.14;
-      popScale = 0.35 + Math.sin(t * Math.PI * 0.65) * 0.92;
-    } else if (progress > 0.72) {
-      const t = (progress - 0.72) / 0.28;
-      popScale = Math.max(0.1, 1 - t * 0.65);
+    if (progress < 0.1) {
+      const t = progress / 0.1;
+      popScale = 0.72 + Math.sin(t * Math.PI * 0.5) * 0.34;
+    } else if (progress > 0.75) {
+      const t = (progress - 0.75) / 0.25;
+      popScale = Math.max(0.86, 1 - t * 0.14);
     }
 
     const alpha =
-      progress < 0.7 ? 1 : Math.max(0, 1 - (progress - 0.7) / 0.3);
-    const rise = progress * 46;
+      progress < 0.62 ? 0.96 : Math.max(0, 0.96 * (1 - (progress - 0.62) / 0.38));
+    const rise = progress * 38;
     const baseScale = ev.scale ?? 1;
     const finalScale = popScale * baseScale;
     const isBig =
@@ -76,47 +89,52 @@ export function drawOnomatopoeias(
 
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.translate(screen.x, screen.y - 34 - rise);
+    ctx.translate(screen.x, screen.y - 38 - rise);
     ctx.rotate(hashAngle(ev.id));
     ctx.scale(finalScale, finalScale);
 
-    if (isBig) {
-      ctx.transform(1, -0.06, -0.14, 1, 0, 0);
-      const starFill =
-        ev.kind === 'black_hole_friendly_pull'
-          ? '#ffd43b'
-          : ev.kind === 'levelup'
-            ? '#ffe066'
-            : '#fff3bf';
-      const approxW = Math.max(38, ev.text.length * 8.5 + 14);
-      drawStarburst(ctx, approxW, 22, 10, starFill);
-    }
-
     const fontSize =
       ev.kind === 'onomatopoeia' || ev.kind === 'levelup'
-        ? 22
+        ? 18
         : ev.kind === 'black_hole_friendly_pull'
-          ? 16
+          ? 14
           : ev.kind === 'damage'
-            ? 15
+            ? 13
             : ev.kind === 'heal'
-              ? 16
-              : 13;
+              ? 14
+              : 12;
 
-    ctx.font = `900 ${fontSize}px "Impact", "Arial Black", "Segoe UI Black", sans-serif`;
+    if (isBig) {
+      ctx.transform(1, -0.02, -0.09, 1, 0, 0);
+      ctx.font = `800 ${fontSize}px "Oswald", "Impact", "Arial Narrow", "Segoe UI", sans-serif`;
+      const metrics = ctx.measureText(ev.text);
+      const padX = 7;
+      const boxW = metrics.width + padX * 2;
+      const boxH = fontSize + 6;
+
+      // Subtle gritty dark ink backing bar (replaces cartoon starburst)
+      ctx.fillStyle = 'rgba(12, 11, 13, 0.68)';
+      ctx.fillRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH);
+      ctx.strokeStyle = 'rgba(226, 220, 208, 0.16)';
+      ctx.lineWidth = 0.8;
+      ctx.strokeRect(-boxW * 0.5, -boxH * 0.5, boxW, boxH);
+    } else {
+      ctx.font = `700 ${fontSize}px "Oswald", "Arial Narrow", "Segoe UI", sans-serif`;
+    }
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Hard comic ink offset shadow
-    ctx.fillStyle = '#111111';
-    ctx.fillText(ev.text, 2.5, 2.5);
+    // Clean tight drop shadow
+    ctx.fillStyle = 'rgba(6, 6, 8, 0.90)';
+    ctx.fillText(ev.text, 1.4, 1.6);
 
     ctx.lineJoin = 'round';
-    ctx.lineWidth = isBig ? 5 : 3.5;
-    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = isBig ? 3.2 : 2.6;
+    ctx.strokeStyle = '#0c0b0d';
     ctx.strokeText(ev.text, 0, 0);
 
-    ctx.fillStyle = ev.color || '#ffd43b';
+    ctx.fillStyle = resolveMatureColor(ev);
     ctx.fillText(ev.text, 0, 0);
 
     ctx.restore();
