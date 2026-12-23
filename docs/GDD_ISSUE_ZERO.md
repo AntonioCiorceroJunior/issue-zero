@@ -56,11 +56,14 @@ Cada fase funciona como uma página/edição da HQ, dividida em ciclos claros:
 - Formações flexíveis: a equipe pode agir unida ou se dividir (ex.: **2+2**, **3+2**, ou **5 jogadores espalhados** explorando pontos distintos da cidade).
 - Inventário compartilhável com **transferência de itens em tempo real** entre jogadores.
 
-## 6. Roadmap em 3 Degraus
+## 6. Roadmap Oficial em 6 Degraus
 
-1. **Degrau 1 — Vertical Slice:** Bairro Residencial com loop completo (Dia/Exploração → Noite/Horda → Fechamento da Página), cobrindo **Físico**, **Engenheiro**, **Druida**, **M4A4**, **Espada Longa** e geração dinâmica da **Capa da HQ**.
-2. **Degrau 2 — Co-op Online (1–5 jogadores):** arquitetura autoritativa de servidor com Node.js/WebSocket e **troca de itens em tempo real**.
-3. **Degrau 3 — Expansão:** novas cidades (prédios, bairro rico e novos biomas urbanos), mais árvores/sinergias sistêmicas e meta-progressão entre edições.
+1. **Degrau 1 — Vertical Slice (*Edição #1: Bairro Residencial*):** isométrico 2.5D estilo HQ, progressão *Zero-to-Hero* sem classe fixa, ciclo Dia/Noite, sinergia **Buraco Negro vs. Bota Magnética**, M4A4/Espada/Druida e primeira **Capa da HQ**.
+2. **Degrau 2 — Co-op Online (1–5 Jogadores) & IA Tática:** servidor autoritativo (`Colyseus`), salas por link, grupos divididos pela cidade (ex.: 2+2, 3+2, 5 espalhados), troca de itens em tempo real e **Diretor de Apocalipse** adaptativo.
+3. **Degrau 3 — Expansão de Cidades, Árvores & Editor-Chefe de HQ (LLM):** novos distritos (Prédios/Centro, Bairro Rico, Industrial), todas as árvores (Física + Controle de Tempo, Magia/Druida, Engenharia, Conjurador, Arco, Espada, Armas), crafting com peças aleatórias e **Editor-Chefe de HQ** com LLM + fallback offline determinístico.
+4. **Degrau 4 — Base Permanente, Chefes & Álbum de HQs:** meta-progressão persistida entre runs, chefes mutantes de fim de arco com fases/statecharts, eventos de cidade e estante/álbum de HQs salvas com exportação de capas PNG/WebP.
+5. **Degrau 5 — Polimento, Balanceamento & Playtest Real:** game feel fino, áudio instrumental/SFX não-vocal completo (zero TTS/voz), simulação headless de balanceamento, orçamento de performance, internacionalização PT-BR/EN, testes de carga e rodadas de playtest.
+6. **Degrau 6 — Publicação Comercial (Steam & Web):** build PC (`Tauri` ou `Electron`), integração Steamworks (conquistas, lobbies, Cloud Save), auditoria final de licenças (`ASSET_MANIFEST.csv` + `THIRD_PARTY_NOTICES.md`), compliance LGPD/Termos, monitoramento de crashes e lançamento.
 
 ## IA Integrada no Jogo
 
