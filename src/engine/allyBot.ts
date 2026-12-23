@@ -1,6 +1,7 @@
 // AI Ally Survivor ("Parceiro de Campo") decision-making.
 // Pure TypeScript: zero DOM, window, Canvas, or WebAudio imports.
 
+import { canAddItemToInventory, getVocationForItem } from './items';
 import type { GameAction, GameState, PlayerInput, SurvivorState, Vec2 } from './types';
 
 function distSq(a: Vec2, b: Vec2): number {
@@ -53,11 +54,27 @@ export function computeAllyInput(state: GameState, bot: SurvivorState): PlayerIn
   }
 
   if (state.phase === 'day') {
-    // Find nearest uncollected loot near base (within 380 world units)
+    // Find nearest uncollected loot near base (within 380 world units) respecting backpack limit
+    // and avoiding books of the player's primary vocation when possible.
+    const player = state.survivors.find((s) => !s.isBot);
     let nearestLoot = null;
     let bestLootDist = 380 * 380;
     for (const l of state.loot) {
       if (l.collected) continue;
+      if (!canAddItemToInventory(bot, l.item.id)) continue;
+      if (l.item.category === 'book') {
+        const bookVoc = getVocationForItem(l.item.id);
+        if (bookVoc && player?.primaryVocation === bookVoc) continue;
+        if (
+          bookVoc &&
+          bot.primaryVocation !== null &&
+          bot.secondaryVocation !== null &&
+          bot.primaryVocation !== bookVoc &&
+          bot.secondaryVocation !== bookVoc
+        ) {
+          continue;
+        }
+      }
       const d = distSq(bot.pos, l.pos);
       if (d < bestLootDist) {
         bestLootDist = d;

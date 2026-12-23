@@ -2,13 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  addItemToInventory,
   applyAction,
+  BACKGROUNDS,
+  canAddItemToInventory,
   computeBlackHolePull,
+  CRAFTING_RECIPES,
   createInitialState,
   createItem,
   createRng,
+  getAbilityMaxLevel,
   getBuildingAtWorldPos,
   getUpgradeCost,
+  getVocationForAbility,
+  getVocationForItem,
   hashSeed,
   isWorldPosInsideBuilding,
   stepSimulation,
@@ -85,28 +92,33 @@ describe('Zero-to-Hero parity & emergent progression', () => {
     expect(Object.values(ally.abilities).every((a) => !a.unlocked)).toBe(true);
   });
 
-  it('unlocks black_hole, engineering abilities, and druid_heal_thorns via books and gear', () => {
+  it('unlocks black_hole and engineering on player, and druid_heal_thorns on ally respecting 2-vocation limit', () => {
     let state = createInitialState('unlock-test', 1);
     const player = state.survivors[0];
+    const ally = state.survivors[1];
 
     const physBook = createItem('livro_fisica_1', 'uid_phys');
     const engBook = createItem('manual_engenharia_1', 'uid_eng');
     const cloak = createItem('capa_mago', 'uid_cloak');
     const ring = createItem('anel_magia', 'uid_ring');
-    player.inventory.push(physBook, engBook, cloak, ring);
+    player.inventory.push(physBook, engBook);
+    ally.inventory.push(cloak, ring);
 
     state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_phys' });
     state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_eng' });
-    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_cloak' });
-    expect(state.survivors[0].abilities.druid_heal_thorns.unlocked).toBe(false);
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'ally', itemUid: 'uid_cloak' });
+    expect(state.survivors[1].abilities.druid_heal_thorns.unlocked).toBe(false);
 
-    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_ring' });
-    const updated = state.survivors[0];
-    expect(updated.abilities.black_hole.unlocked).toBe(true);
-    expect(updated.abilities.magnetic_boots.unlocked).toBe(true);
-    expect(updated.abilities.deploy_turret.unlocked).toBe(true);
-    expect(updated.abilities.deploy_extractor.unlocked).toBe(true);
-    expect(updated.abilities.druid_heal_thorns.unlocked).toBe(true);
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'ally', itemUid: 'uid_ring' });
+    const updatedPlayer = state.survivors[0];
+    const updatedAlly = state.survivors[1];
+    expect(updatedPlayer.primaryVocation).toBe('fisico');
+    expect(updatedPlayer.secondaryVocation).toBe('engenheiro');
+    expect(updatedPlayer.abilities.black_hole.unlocked).toBe(true);
+    expect(updatedPlayer.abilities.magnetic_boots.unlocked).toBe(true);
+    expect(updatedPlayer.abilities.deploy_turret.unlocked).toBe(true);
+    expect(updatedPlayer.abilities.deploy_extractor.unlocked).toBe(true);
+    expect(updatedAlly.abilities.druid_heal_thorns.unlocked).toBe(true);
   });
 });
 
@@ -227,6 +239,7 @@ describe('real-time item transfer & upgrades', () => {
   it('calculates upgrade costs and upgrades stats and unlocked abilities', () => {
     let state = createInitialState('upgrade-test', 1);
     state.survivors[0].money = 500;
+    state.survivors[0].primaryVocation = 'fisico';
     state.survivors[0].abilities.black_hole.unlocked = true;
     state.survivors[0].abilities.black_hole.level = 1;
 
@@ -626,17 +639,20 @@ describe('stealth, crouch stances, noise aggro & sound events', () => {
   it('emits magic, book, and power cues (book_study, magic_cloak_equip, black_hole_cast, boot_on, boot_off, magic_heal_thorns)', () => {
     let state = createInitialState('magic-cue-test', 1);
     const p = state.survivors[0];
+    const ally = state.survivors[1];
     p.inventory.push(
       createItem('livro_fisica_1', 'uid_b1'),
       createItem('manual_engenharia_1', 'uid_b2'),
+    );
+    ally.inventory.push(
       createItem('capa_mago', 'uid_c1'),
       createItem('anel_magia', 'uid_r1'),
     );
 
     state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_b1' });
     state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_b2' });
-    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_c1' });
-    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_r1' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'ally', itemUid: 'uid_c1' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'ally', itemUid: 'uid_r1' });
 
     expect(state.soundEvents.filter((e) => e.cue === 'book_study')).toHaveLength(2);
     expect(state.soundEvents.filter((e) => e.cue === 'magic_cloak_equip')).toHaveLength(2);
@@ -644,7 +660,7 @@ describe('stealth, crouch stances, noise aggro & sound events', () => {
     state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'black_hole' });
     expect(state.soundEvents.some((e) => e.cue === 'black_hole_cast')).toBe(true);
 
-    state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'druid_heal_thorns' });
+    state = applyAction(state, { type: 'useAbility', survivorId: 'ally', ability: 'druid_heal_thorns' });
     expect(state.soundEvents.some((e) => e.cue === 'magic_heal_thorns')).toBe(true);
 
     state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'magnetic_boots' });
@@ -655,5 +671,242 @@ describe('stealth, crouch stances, noise aggro & sound events', () => {
     boots.cooldown = boots.maxCooldown - 5.99;
     state = stepSimulation(state, IDLE_INPUT, 0.05);
     expect(state.soundEvents.some((e) => e.cue === 'boot_off')).toBe(true);
+  });
+});
+
+describe('vocation exclusivity & level caps', () => {
+  it('blocks a 3rd vocation without consuming the book or equipping the item', () => {
+    let state = createInitialState('vocation-block-test', 1);
+    const p = state.survivors[0];
+    p.inventory.push(
+      createItem('livro_fisica_1', 'v_phys'),
+      createItem('manual_engenharia_1', 'v_eng'),
+      createItem('capa_mago', 'v_cloak'),
+      createItem('m4a4', 'v_m4'),
+    );
+
+    expect(getVocationForItem('livro_fisica_1')).toBe('fisico');
+    expect(getVocationForItem('manual_engenharia_1')).toBe('engenheiro');
+    expect(getVocationForItem('capa_mago')).toBe('arcanista');
+    expect(getVocationForItem('m4a4')).toBe('vanguarda');
+    expect(getVocationForAbility('black_hole')).toBe('fisico');
+    expect(getVocationForAbility('deploy_turret')).toBe('engenheiro');
+    expect(getVocationForAbility('druid_heal_thorns')).toBe('arcanista');
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'v_phys' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'v_eng' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'v_cloak' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'v_m4' });
+
+    const updated = state.survivors[0];
+    expect(updated.primaryVocation).toBe('fisico');
+    expect(updated.secondaryVocation).toBe('engenheiro');
+    expect(updated.equipped.cloak).toBeUndefined();
+    expect(updated.equipped.weapon).toBeUndefined();
+    expect(updated.inventory.some((i) => i.uid === 'v_cloak')).toBe(true);
+    expect(updated.inventory.some((i) => i.uid === 'v_m4')).toBe(true);
+    expect(state.events.some((e) => e.text.includes('Limite de 2 vocações'))).toBe(true);
+  });
+
+  it('caps primary vocation abilities at Lv 5 and secondary at Lv 2', () => {
+    let state = createInitialState('vocation-cap-test', 1);
+    const p = state.survivors[0];
+    p.money = 5000;
+    p.inventory.push(
+      createItem('livro_fisica_1', 'c_phys'),
+      createItem('manual_engenharia_1', 'c_eng'),
+    );
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'c_phys' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'c_eng' });
+
+    expect(getAbilityMaxLevel(state.survivors[0], 'black_hole')).toBe(5);
+    expect(getAbilityMaxLevel(state.survivors[0], 'deploy_turret')).toBe(2);
+    expect(getAbilityMaxLevel(state.survivors[0], 'druid_heal_thorns')).toBe(0);
+
+    for (let i = 0; i < 6; i++) {
+      state = applyAction(state, { type: 'buyUpgrade', survivorId: 'player', target: 'black_hole' });
+      state = applyAction(state, { type: 'buyUpgrade', survivorId: 'player', target: 'deploy_turret' });
+    }
+
+    expect(state.survivors[0].abilities.black_hole.level).toBe(5);
+    expect(state.survivors[0].abilities.deploy_turret.level).toBe(2);
+  });
+});
+
+describe('inventory limits & stacking', () => {
+  it('enforces max 10 slots while allowing stackable ore/material/consumable items', () => {
+    const state = createInitialState('inv-limit-test', 1);
+    const p = state.survivors[0];
+
+    for (let i = 0; i < 9; i++) {
+      expect(addItemToInventory(p, createItem('espada_longa', `sw_${i}`))).toBe(true);
+    }
+    expect(addItemToInventory(p, createItem('minerio_comum', 'ore_1', 1))).toBe(true);
+    expect(p.inventory.length).toBe(10);
+
+    // Non-stackable should be rejected when full
+    expect(canAddItemToInventory(p, 'capa_mago')).toBe(false);
+    expect(addItemToInventory(p, createItem('capa_mago', 'c_full'))).toBe(false);
+
+    // Stackable already in inventory should still fit and increment quantity
+    expect(canAddItemToInventory(p, 'minerio_comum')).toBe(true);
+    expect(addItemToInventory(p, createItem('minerio_comum', 'ore_2', 3))).toBe(true);
+    expect(p.inventory.length).toBe(10);
+    expect(p.inventory.find((i) => i.id === 'minerio_comum')?.quantity).toBe(4);
+  });
+});
+
+describe('crafting recipes', () => {
+  it('defines 6 crafting recipes and crafts medkit, weapon upgrade, and masterpiece', () => {
+    expect(CRAFTING_RECIPES).toHaveLength(6);
+
+    let state = createInitialState('craft-test', 1);
+    const p = state.survivors[0];
+    p.money = 500;
+    p.inventory.push(
+      createItem('minerio_comum', 'm_c', 2),
+      createItem('minerio_incomum', 'm_i', 2),
+      createItem('minerio_super_raro', 'm_sr', 2),
+      createItem('minerio_ultra_raro', 'm_ur', 1),
+      createItem('peca_arma', 'pa', 4),
+    );
+    p.equipped.weapon = createItem('espada_longa', 'w_sw', 1, 1);
+
+    state = applyAction(state, { type: 'craft_recipe', survivorId: 'player', recipeId: 'craft_kit_medico' });
+    expect(state.survivors[0].inventory.find((i) => i.id === 'kit_medico')?.quantity).toBe(1);
+    expect(state.soundEvents.some((e) => e.cue === 'machine_on')).toBe(true);
+
+    state = applyAction(state, { type: 'craft_recipe', survivorId: 'player', recipeId: 'craft_upgrade_weapon' });
+    expect(state.survivors[0].equipped.weapon?.level).toBe(2);
+
+    state = applyAction(state, { type: 'craft_recipe', survivorId: 'player', recipeId: 'craft_nucleo_obra_prima' });
+    expect(state.survivors[0].equipped.weapon?.level).toBe(5);
+  });
+});
+
+describe('consumables (kit_medico & adrenalina)', () => {
+  it('heals +35 HP capped at maxHp with kit_medico and grants +35% speed for 8s with adrenalina', () => {
+    let state = createInitialState('consumable-test', 1);
+    const p = state.survivors[0];
+    p.hp = 20;
+    p.inventory.push(
+      createItem('kit_medico', 'km_1', 1),
+      createItem('adrenalina', 'ad_1', 1),
+    );
+
+    // Without itemUid, should prioritize kit_medico when HP < 85%
+    state = applyAction(state, { type: 'use_consumable', survivorId: 'player' });
+    expect(state.survivors[0].hp).toBe(55);
+    expect(state.survivors[0].inventory.some((i) => i.id === 'kit_medico')).toBe(false);
+
+    // Next call uses adrenalina
+    state = applyAction(state, { type: 'use_consumable', survivorId: 'player' });
+    expect(state.survivors[0].speedBuffTimer).toBe(8);
+
+    const moveRight: PlayerInput = {
+      move: { x: 1, y: 0 },
+      aimWorld: { x: 9999, y: 500 },
+      primaryAttack: false,
+      interact: false,
+      actions: [],
+    };
+    state = stepSimulation(state, moveRight, 0.1);
+    expect(state.survivors[0].vel.x).toBeCloseTo(state.survivors[0].baseSpeed * 1.35);
+    expect(state.survivors[0].speedBuffTimer).toBeLessThan(8);
+  });
+});
+
+describe('player customization & backgrounds', () => {
+  it('sanitizes name, applies appearance, and grants balanced background bonuses', () => {
+    expect(Object.keys(BACKGROUNDS)).toHaveLength(5);
+
+    let state = createInitialState('custom-test', 1);
+    const baseMoney = state.survivors[0].money;
+    const baseMaxHp = state.survivors[0].maxHp;
+
+    state = applyAction(state, {
+      type: 'customize_player',
+      name: '  Dra. Clara  ',
+      background: 'paramedico',
+      appearance: {
+        skinColor: '#d0a888',
+        hairColor: '#111111',
+        jacketColor: '#225588',
+        pantsColor: '#222222',
+        packColor: '#446644',
+      },
+    });
+    expect(state.survivors[0].name).toBe('Dra. Clara');
+    expect(state.survivors[0].background).toBe('paramedico');
+    expect(state.survivors[0].maxHp).toBe(baseMaxHp + 10);
+    expect(state.survivors[0].inventory.some((i) => i.id === 'kit_medico')).toBe(true);
+    expect(state.survivors[0].appearance.jacketColor).toBe('#225588');
+
+    let civilState = createInitialState('custom-civil', 1);
+    civilState = applyAction(civilState, {
+      type: 'customize_player',
+      name: 'X',
+      background: 'civil',
+      appearance: civilState.survivors[0].appearance,
+    });
+    expect(civilState.survivors[0].name).toBe('Sobrevivente');
+    expect(civilState.survivors[0].money).toBe(baseMoney + 35);
+  });
+});
+
+describe('real rarity pyramid, no starter ring & zombie drops', () => {
+  it('spawns only 2 starter items near base and at most 1 ultra_raro ore on Edition #1', () => {
+    const state = createInitialState('rarity-test', 1);
+    const nonBuildingLoot = state.loot.filter((l) => !l.buildingId);
+    expect(nonBuildingLoot).toHaveLength(2);
+    expect(nonBuildingLoot.map((l) => l.item.id).sort()).toEqual(['kit_medico', 'peca_arma']);
+
+    const ultraRares = state.oreNodes.filter((o) => o.rarity === 'ultra_raro');
+    expect(ultraRares.length).toBeLessThanOrEqual(1);
+    const commons = state.oreNodes.filter((o) => o.rarity === 'comum');
+    expect(commons.length).toBeGreaterThan(state.oreNodes.length * 0.45);
+  });
+
+  it('spawns deterministic loot drops from defeated zombies', () => {
+    let state = createInitialState('drops-test', 1);
+    const initialLootCount = state.loot.length;
+    const p = state.survivors[0];
+    p.equipped.weapon = createItem('espada_longa', 'drop_sw');
+
+    // Kill several anchored_mutant zombies (85% drop rate)
+    for (let i = 0; i < 8; i++) {
+      state.zombies.push({
+        id: `z_drop_${i}`,
+        kind: 'anchored_mutant',
+        pos: { x: p.pos.x + 20, y: p.pos.y },
+        vel: { x: 0, y: 0 },
+        hp: 1,
+        maxHp: 1,
+        speed: 0,
+        damage: 0,
+        radius: 17,
+        slowTimer: 0,
+        attackCooldown: 10,
+        xpValue: 30,
+        scoreValue: 45,
+        color: '#5c4b7d',
+      });
+    }
+
+    state = stepSimulation(
+      state,
+      {
+        move: { x: 0, y: 0 },
+        aimWorld: { x: p.pos.x + 20, y: p.pos.y },
+        primaryAttack: true,
+        interact: false,
+        actions: [],
+      },
+      0.016,
+    );
+
+    expect(state.metrics.totalKills).toBe(8);
+    expect(state.loot.length).toBeGreaterThan(initialLootCount);
   });
 });

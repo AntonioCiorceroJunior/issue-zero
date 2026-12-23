@@ -1,14 +1,21 @@
 // Item catalog, Zero-to-Hero emergent progression, real-time transfers, and upgrades.
 // Pure TypeScript: zero DOM, window, Canvas, or WebAudio imports.
 
-import type {
-  AbilityId,
-  GameState,
-  ItemCategory,
-  ItemId,
-  ItemInstance,
-  OreRarity,
-  SurvivorState,
+import {
+  MAX_INVENTORY_SLOTS,
+  type AbilityId,
+  type BackgroundId,
+  type CraftingRecipe,
+  type CraftingRecipeId,
+  type GameState,
+  type ItemCategory,
+  type ItemId,
+  type ItemInstance,
+  type OreRarity,
+  type SoundCueId,
+  type SurvivorAppearance,
+  type SurvivorState,
+  type VocationId,
 } from './types';
 
 export interface ItemCatalogEntry {
@@ -167,7 +174,7 @@ function addFloatingEvent(
   text: string,
   pos: { x: number; y: number },
   color: string,
-  kind: 'system' | 'levelup' | 'transfer' | 'loot' = 'system',
+  kind: 'system' | 'levelup' | 'transfer' | 'loot' | 'heal' = 'system',
 ): void {
   const id = `ev_${state.nextEntityId++}`;
   state.events.push({
@@ -182,31 +189,159 @@ function addFloatingEvent(
   });
 }
 
+function pushSoundEvent(
+  state: GameState,
+  cue: SoundCueId,
+  pos: { x: number; y: number },
+  volume = 0.85,
+): void {
+  state.soundEvents.push({
+    id: state.nextEntityId++,
+    cue,
+    pos: { x: pos.x, y: pos.y },
+    volume,
+  });
+  if (state.soundEvents.length > 40) {
+    state.soundEvents.splice(0, state.soundEvents.length - 40);
+  }
+}
+
+export function isStackableCategory(category: ItemCategory): boolean {
+  return category === 'ore' || category === 'material' || category === 'consumable';
+}
+
+export function canAddItemToInventory(
+  survivor: SurvivorState,
+  itemId: ItemId,
+): boolean {
+  const def = ITEM_CATALOG[itemId];
+  if (isStackableCategory(def.category)) {
+    if (survivor.inventory.some((it) => it.id === itemId)) {
+      return true;
+    }
+  }
+  const limit = survivor.maxInventorySlots || MAX_INVENTORY_SLOTS;
+  return survivor.inventory.length < limit;
+}
+
+export function addItemToInventory(
+  survivor: SurvivorState,
+  item: ItemInstance,
+  force = false,
+): boolean {
+  if (isStackableCategory(item.category)) {
+    const existing = survivor.inventory.find((it) => it.id === item.id);
+    if (existing) {
+      existing.quantity += item.quantity;
+      return true;
+    }
+  }
+  const limit = survivor.maxInventorySlots || MAX_INVENTORY_SLOTS;
+  if (!force && survivor.inventory.length >= limit) {
+    return false;
+  }
+  survivor.inventory.push(item);
+  return true;
+}
+
+export function getVocationForItem(id: ItemId): VocationId | null {
+  switch (id) {
+    case 'livro_fisica_1':
+      return 'fisico';
+    case 'manual_engenharia_1':
+    case 'bota_magnetica':
+      return 'engenheiro';
+    case 'capa_mago':
+    case 'anel_magia':
+      return 'arcanista';
+    case 'm4a4':
+    case 'espada_longa':
+      return 'vanguarda';
+    default:
+      return null;
+  }
+}
+
+export function getVocationForAbility(id: AbilityId): VocationId | null {
+  switch (id) {
+    case 'black_hole':
+      return 'fisico';
+    case 'deploy_turret':
+    case 'deploy_extractor':
+    case 'magnetic_boots':
+      return 'engenheiro';
+    case 'druid_heal_thorns':
+      return 'arcanista';
+    default:
+      return null;
+  }
+}
+
+export function tryAssignVocation(
+  survivor: SurvivorState,
+  vocation: VocationId,
+): { ok: boolean; reason?: string } {
+  if (survivor.primaryVocation === vocation || survivor.secondaryVocation === vocation) {
+    return { ok: true };
+  }
+  if (survivor.primaryVocation === null) {
+    survivor.primaryVocation = vocation;
+    return { ok: true };
+  }
+  if (survivor.secondaryVocation === null) {
+    survivor.secondaryVocation = vocation;
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    reason: 'Limite de 2 vocações atingido! Transfira ao aliado ou venda.',
+  };
+}
+
+export function getAbilityMaxLevel(
+  survivor: SurvivorState,
+  abilityId: AbilityId,
+): number {
+  const voc = getVocationForAbility(abilityId);
+  if (!voc) return 1;
+  if (survivor.primaryVocation === voc) return 5;
+  if (survivor.secondaryVocation === voc) return 2;
+  return 0;
+}
+
+function hasVocationAssigned(survivor: SurvivorState, vocation: VocationId): boolean {
+  return survivor.primaryVocation === vocation || survivor.secondaryVocation === vocation;
+}
+
 export function syncEmergentAbilities(survivor: SurvivorState): void {
   const hasPhysicsBook = survivor.studiedBooks.includes('livro_fisica_1');
   const bh = survivor.abilities.black_hole;
-  bh.unlocked = hasPhysicsBook;
-  if (hasPhysicsBook) {
-    bh.level = Math.max(1, bh.level);
+  const bhAllowed = hasVocationAssigned(survivor, 'fisico');
+  bh.unlocked = hasPhysicsBook && bhAllowed;
+  if (bh.unlocked) {
+    const cap = getAbilityMaxLevel(survivor, 'black_hole');
+    bh.level = Math.min(cap, Math.max(1, bh.level));
   }
 
   const hasEngBook = survivor.studiedBooks.includes('manual_engenharia_1');
+  const engAllowed = hasVocationAssigned(survivor, 'engenheiro');
   for (const key of ['deploy_turret', 'deploy_extractor'] as const) {
     const ab = survivor.abilities[key];
-    ab.unlocked = hasEngBook;
-    if (hasEngBook) {
-      ab.level = Math.max(1, ab.level);
+    ab.unlocked = hasEngBook && engAllowed;
+    if (ab.unlocked) {
+      const cap = getAbilityMaxLevel(survivor, key);
+      ab.level = Math.min(cap, Math.max(1, ab.level));
     }
   }
 
   const hasMagBootsItem = survivor.equipped.boots?.id === 'bota_magnetica';
   const boots = survivor.abilities.magnetic_boots;
-  boots.unlocked = hasEngBook || hasMagBootsItem;
+  boots.unlocked = (hasEngBook || hasMagBootsItem) && engAllowed;
   if (boots.unlocked) {
-    boots.level = Math.max(
-      boots.level,
-      hasMagBootsItem ? survivor.equipped.boots!.level : 0,
-      1,
+    const cap = getAbilityMaxLevel(survivor, 'magnetic_boots');
+    boots.level = Math.min(
+      cap,
+      Math.max(boots.level, hasMagBootsItem ? survivor.equipped.boots!.level : 0, 1),
     );
   } else {
     boots.active = false;
@@ -215,10 +350,77 @@ export function syncEmergentAbilities(survivor: SurvivorState): void {
   const hasCloak = survivor.equipped.cloak?.id === 'capa_mago';
   const hasRing = survivor.equipped.ring?.id === 'anel_magia';
   const druid = survivor.abilities.druid_heal_thorns;
-  druid.unlocked = hasCloak && hasRing;
+  const druidAllowed = hasVocationAssigned(survivor, 'arcanista');
+  druid.unlocked = hasCloak && hasRing && druidAllowed;
   if (druid.unlocked) {
-    druid.level = Math.max(1, druid.level);
+    const cap = getAbilityMaxLevel(survivor, 'druid_heal_thorns');
+    druid.level = Math.min(cap, Math.max(1, druid.level));
   }
+}
+
+export function useConsumable(
+  state: GameState,
+  survivorId: string,
+  itemUid?: string,
+): GameState {
+  const survivor = state.survivors.find((s) => s.id === survivorId);
+  if (!survivor || !survivor.alive) return state;
+
+  let idx = -1;
+  if (itemUid) {
+    idx = survivor.inventory.findIndex(
+      (it) => it.uid === itemUid && it.category === 'consumable',
+    );
+  } else {
+    const wantMedkit = survivor.hp < survivor.maxHp * 0.85;
+    if (wantMedkit) {
+      idx = survivor.inventory.findIndex((it) => it.id === 'kit_medico');
+    }
+    if (idx === -1) {
+      idx = survivor.inventory.findIndex((it) => it.id === 'adrenalina');
+    }
+    if (idx === -1 && survivor.hp < survivor.maxHp) {
+      idx = survivor.inventory.findIndex((it) => it.id === 'kit_medico');
+    }
+  }
+
+  if (idx === -1) {
+    addFloatingEvent(state, 'Sem consumível disponível!', survivor.pos, '#ffb74d', 'system');
+    pushSoundEvent(state, 'alert', survivor.pos, 0.5);
+    return state;
+  }
+
+  const item = survivor.inventory[idx];
+  if (item.id === 'kit_medico') {
+    if (survivor.hp >= survivor.maxHp) {
+      addFloatingEvent(state, 'HP já está cheio!', survivor.pos, '#cfd8dc', 'system');
+      return state;
+    }
+    const heal = Math.min(35, survivor.maxHp - survivor.hp);
+    survivor.hp += heal;
+    if (item.quantity > 1) {
+      item.quantity -= 1;
+    } else {
+      survivor.inventory.splice(idx, 1);
+    }
+    addFloatingEvent(state, `+${Math.round(heal)} HP`, survivor.pos, '#69f0ae', 'heal');
+    pushSoundEvent(state, 'loot_pickup', survivor.pos, 0.8);
+    return state;
+  }
+
+  if (item.id === 'adrenalina') {
+    survivor.speedBuffTimer = Math.max(survivor.speedBuffTimer, 8);
+    if (item.quantity > 1) {
+      item.quantity -= 1;
+    } else {
+      survivor.inventory.splice(idx, 1);
+    }
+    addFloatingEvent(state, 'ADRENALINA! +35% VEL', survivor.pos, '#ffeb3b', 'levelup');
+    pushSoundEvent(state, 'boot_on', survivor.pos, 0.75);
+    return state;
+  }
+
+  return state;
 }
 
 export function equipOrUseItem(
@@ -234,7 +436,20 @@ export function equipOrUseItem(
 
   const item = survivor.inventory[idx];
 
+  if (item.category === 'consumable') {
+    return useConsumable(state, survivorId, item.uid);
+  }
+
   if (item.category === 'book') {
+    const voc = getVocationForItem(item.id);
+    if (voc) {
+      const check = tryAssignVocation(survivor, voc);
+      if (!check.ok) {
+        addFloatingEvent(state, check.reason!, survivor.pos, '#ff5252', 'system');
+        pushSoundEvent(state, 'alert', survivor.pos, 0.65);
+        return state;
+      }
+    }
     if (!survivor.studiedBooks.includes(item.id)) {
       survivor.studiedBooks.push(item.id);
       survivor.stats.intelligence += 1;
@@ -245,6 +460,7 @@ export function equipOrUseItem(
       survivor.inventory.splice(idx, 1);
     }
     syncEmergentAbilities(survivor);
+    pushSoundEvent(state, 'book_study', survivor.pos, 0.85);
     addFloatingEvent(
       state,
       item.id === 'livro_fisica_1'
@@ -262,8 +478,20 @@ export function equipOrUseItem(
     const payout = def.sellValue * item.quantity;
     survivor.money += payout;
     survivor.inventory.splice(idx, 1);
+    pushSoundEvent(state, 'loot_pickup', survivor.pos, 0.75);
     addFloatingEvent(state, `+$${payout}`, survivor.pos, '#ffd54f', 'loot');
     return state;
+  }
+
+  // Check vocation rule before equipping
+  const itemVoc = getVocationForItem(item.id);
+  if (itemVoc) {
+    const check = tryAssignVocation(survivor, itemVoc);
+    if (!check.ok) {
+      addFloatingEvent(state, check.reason!, survivor.pos, '#ff5252', 'system');
+      pushSoundEvent(state, 'alert', survivor.pos, 0.65);
+      return state;
+    }
   }
 
   // Equipment slots
@@ -278,6 +506,10 @@ export function equipOrUseItem(
   survivor.inventory.splice(idx, 1);
   if (prev) {
     survivor.inventory.push(prev);
+  }
+
+  if (item.id === 'capa_mago' || item.id === 'anel_magia') {
+    pushSoundEvent(state, 'magic_cloak_equip', survivor.pos, 0.8);
   }
 
   const prevDruid = survivor.abilities.druid_heal_thorns.unlocked;
@@ -309,24 +541,45 @@ export function transferItem(
   if (!from || !to) return state;
 
   let item: ItemInstance | undefined;
-  const invIdx = from.inventory.findIndex((it) => it.uid === itemUid);
-  if (invIdx !== -1) {
-    item = from.inventory.splice(invIdx, 1)[0];
+  let fromInvIdx = from.inventory.findIndex((it) => it.uid === itemUid);
+  let fromSlot: 'weapon' | 'cloak' | 'ring' | 'boots' | null = null;
+  if (fromInvIdx !== -1) {
+    item = from.inventory[fromInvIdx];
   } else {
     for (const slot of ['weapon', 'cloak', 'ring', 'boots'] as const) {
       if (from.equipped[slot]?.uid === itemUid) {
         item = from.equipped[slot];
-        delete from.equipped[slot];
+        fromSlot = slot;
         break;
       }
     }
   }
 
   if (!item) return state;
-  to.inventory.push(item);
+
+  if (!canAddItemToInventory(to, item.id)) {
+    addFloatingEvent(
+      state,
+      `Mochila de ${to.name} cheia! (${to.inventory.length}/${to.maxInventorySlots})`,
+      to.pos,
+      '#ff5252',
+      'system',
+    );
+    pushSoundEvent(state, 'alert', to.pos, 0.55);
+    return state;
+  }
+
+  if (fromInvIdx !== -1) {
+    from.inventory.splice(fromInvIdx, 1);
+  } else if (fromSlot) {
+    delete from.equipped[fromSlot];
+  }
+
+  addItemToInventory(to, item);
   syncEmergentAbilities(from);
   syncEmergentAbilities(to);
 
+  pushSoundEvent(state, 'loot_pickup', to.pos, 0.75);
   addFloatingEvent(
     state,
     `PASSOU ${item.name.toUpperCase()}!`,
@@ -334,6 +587,303 @@ export function transferItem(
     '#ffeb3b',
     'transfer',
   );
+  return state;
+}
+
+export const CRAFTING_RECIPES: CraftingRecipe[] = [
+  {
+    id: 'craft_kit_medico',
+    name: 'Kit Médico',
+    description: 'Cria um Kit Médico (+35 HP) com sucata e minério básico.',
+    ingredients: [
+      { itemId: 'minerio_comum', quantity: 1 },
+      { itemId: 'peca_arma', quantity: 1 },
+    ],
+    moneyCost: 15,
+    resultItemId: 'kit_medico',
+    resultQuantity: 1,
+    resultRarity: 'comum',
+  },
+  {
+    id: 'craft_adrenalina',
+    name: 'Adrenalina',
+    description: 'Sintetiza um injetor tático (+35% vel. por 8s).',
+    ingredients: [
+      { itemId: 'minerio_incomum', quantity: 1 },
+      { itemId: 'peca_arma', quantity: 1 },
+    ],
+    moneyCost: 25,
+    resultItemId: 'adrenalina',
+    resultQuantity: 1,
+    resultRarity: 'incomum',
+  },
+  {
+    id: 'craft_upgrade_weapon',
+    name: 'Reforçar Arma',
+    description: 'Aprimora a arma equipada em +1 nível (até Lv 5).',
+    ingredients: [
+      { itemId: 'peca_arma', quantity: 2 },
+      { itemId: 'minerio_incomum', quantity: 1 },
+    ],
+    moneyCost: 55,
+    upgradesEquippedWeapon: true,
+    resultRarity: 'incomum',
+  },
+  {
+    id: 'craft_m4a4',
+    name: 'M4A4 Tática',
+    description: 'Monta um rifle de assalto confiável a partir de peças e minério raro.',
+    ingredients: [
+      { itemId: 'peca_arma', quantity: 3 },
+      { itemId: 'minerio_raro', quantity: 2 },
+    ],
+    moneyCost: 110,
+    resultItemId: 'm4a4',
+    resultQuantity: 1,
+    resultRarity: 'raro',
+  },
+  {
+    id: 'craft_bota_magnetica',
+    name: 'Bota Magnética',
+    description: 'Forja âncoras eletromagnéticas para resistir a Buracos Negros.',
+    ingredients: [
+      { itemId: 'minerio_raro', quantity: 2 },
+      { itemId: 'minerio_super_raro', quantity: 1 },
+      { itemId: 'peca_arma', quantity: 2 },
+    ],
+    moneyCost: 140,
+    resultItemId: 'bota_magnetica',
+    resultQuantity: 1,
+    resultRarity: 'super_raro',
+  },
+  {
+    id: 'craft_nucleo_obra_prima',
+    name: 'Núcleo Obra-Prima',
+    description: 'Eleva a arma equipada para Lv 5 ou forja uma Bota Magnética Lv 4.',
+    ingredients: [
+      { itemId: 'minerio_ultra_raro', quantity: 1 },
+      { itemId: 'minerio_super_raro', quantity: 2 },
+    ],
+    moneyCost: 200,
+    upgradesEquippedWeapon: true,
+    resultItemId: 'bota_magnetica',
+    resultQuantity: 1,
+    resultRarity: 'ultra_raro',
+  },
+];
+
+function countItemQuantity(survivor: SurvivorState, itemId: ItemId): number {
+  let total = 0;
+  for (const it of survivor.inventory) {
+    if (it.id === itemId) total += it.quantity;
+  }
+  return total;
+}
+
+function consumeItemQuantity(survivor: SurvivorState, itemId: ItemId, amount: number): void {
+  let remaining = amount;
+  for (let i = survivor.inventory.length - 1; i >= 0 && remaining > 0; i--) {
+    const it = survivor.inventory[i];
+    if (it.id !== itemId) continue;
+    if (it.quantity > remaining) {
+      it.quantity -= remaining;
+      remaining = 0;
+    } else {
+      remaining -= it.quantity;
+      survivor.inventory.splice(i, 1);
+    }
+  }
+}
+
+export function craftRecipe(
+  state: GameState,
+  survivorId: string,
+  recipeId: CraftingRecipeId,
+): GameState {
+  const survivor = state.survivors.find((s) => s.id === survivorId);
+  if (!survivor || !survivor.alive) return state;
+
+  const recipe = CRAFTING_RECIPES.find((r) => r.id === recipeId);
+  if (!recipe) return state;
+
+  if (survivor.money < recipe.moneyCost) {
+    addFloatingEvent(state, `Créditos insuficientes ($${recipe.moneyCost})!`, survivor.pos, '#ff5252', 'system');
+    pushSoundEvent(state, 'alert', survivor.pos, 0.6);
+    return state;
+  }
+
+  for (const ing of recipe.ingredients) {
+    if (countItemQuantity(survivor, ing.itemId) < ing.quantity) {
+      addFloatingEvent(
+        state,
+        `Falta ${ITEM_CATALOG[ing.itemId].name}!`,
+        survivor.pos,
+        '#ff5252',
+        'system',
+      );
+      pushSoundEvent(state, 'alert', survivor.pos, 0.6);
+      return state;
+    }
+  }
+
+  if (recipe.id === 'craft_upgrade_weapon') {
+    const weapon = survivor.equipped.weapon;
+    if (!weapon) {
+      addFloatingEvent(state, 'Equipe uma arma para reforçar!', survivor.pos, '#ff5252', 'system');
+      pushSoundEvent(state, 'alert', survivor.pos, 0.6);
+      return state;
+    }
+    if (weapon.level >= 5) {
+      addFloatingEvent(state, 'Arma já está no nível máximo (5)!', survivor.pos, '#ffd54f', 'system');
+      pushSoundEvent(state, 'alert', survivor.pos, 0.6);
+      return state;
+    }
+    survivor.money -= recipe.moneyCost;
+    for (const ing of recipe.ingredients) {
+      consumeItemQuantity(survivor, ing.itemId, ing.quantity);
+    }
+    weapon.level += 1;
+    addFloatingEvent(state, `FORJADO: ${weapon.name} NV ${weapon.level}!`, survivor.pos, '#69f0ae', 'levelup');
+    pushSoundEvent(state, 'machine_on', survivor.pos, 0.85);
+    return state;
+  }
+
+  if (recipe.id === 'craft_nucleo_obra_prima') {
+    const weapon = survivor.equipped.weapon;
+    if (weapon && weapon.level < 5) {
+      survivor.money -= recipe.moneyCost;
+      for (const ing of recipe.ingredients) {
+        consumeItemQuantity(survivor, ing.itemId, ing.quantity);
+      }
+      weapon.level = 5;
+      addFloatingEvent(state, `OBRA-PRIMA: ${weapon.name} NV 5!`, survivor.pos, '#ffca28', 'levelup');
+      pushSoundEvent(state, 'machine_on', survivor.pos, 0.9);
+      return state;
+    }
+    if (!canAddItemToInventory(survivor, 'bota_magnetica')) {
+      addFloatingEvent(state, 'Mochila cheia para criar Bota Magnética!', survivor.pos, '#ff5252', 'system');
+      pushSoundEvent(state, 'alert', survivor.pos, 0.6);
+      return state;
+    }
+    survivor.money -= recipe.moneyCost;
+    for (const ing of recipe.ingredients) {
+      consumeItemQuantity(survivor, ing.itemId, ing.quantity);
+    }
+    const crafted = createItem('bota_magnetica', `it_${state.nextEntityId++}`, 1, 4);
+    addItemToInventory(survivor, crafted, true);
+    addFloatingEvent(state, 'OBRA-PRIMA: BOTA MAGNÉTICA NV 4!', survivor.pos, '#ffca28', 'levelup');
+    pushSoundEvent(state, 'machine_on', survivor.pos, 0.9);
+    return state;
+  }
+
+  if (!recipe.resultItemId) return state;
+  if (!canAddItemToInventory(survivor, recipe.resultItemId)) {
+    addFloatingEvent(
+      state,
+      `Mochila cheia! (${survivor.inventory.length}/${survivor.maxInventorySlots})`,
+      survivor.pos,
+      '#ff5252',
+      'system',
+    );
+    pushSoundEvent(state, 'alert', survivor.pos, 0.6);
+    return state;
+  }
+
+  survivor.money -= recipe.moneyCost;
+  for (const ing of recipe.ingredients) {
+    consumeItemQuantity(survivor, ing.itemId, ing.quantity);
+  }
+  const crafted = createItem(
+    recipe.resultItemId,
+    `it_${state.nextEntityId++}`,
+    recipe.resultQuantity ?? 1,
+    1,
+  );
+  addItemToInventory(survivor, crafted, true);
+  addFloatingEvent(state, `FORJADO: ${crafted.name}!`, survivor.pos, '#ffd54f', 'loot');
+  pushSoundEvent(state, 'machine_on', survivor.pos, 0.85);
+  return state;
+}
+
+export const BACKGROUNDS: Record<
+  BackgroundId,
+  { label: string; description: string; startingBonusText: string }
+> = {
+  civil: {
+    label: 'Civil',
+    description: 'Morador comum do bairro, flexível para moldar qualquer build.',
+    startingBonusText: '+$35 créditos iniciais',
+  },
+  paramedico: {
+    label: 'Paramédico',
+    description: 'Treinado em resgate e triagem de emergência.',
+    startingBonusText: '+10 HP Máx e 1 Kit Médico',
+  },
+  mecanico: {
+    label: 'Mecânico',
+    description: 'Experiente em sucata, ferramentas e manutenção de armas.',
+    startingBonusText: '2 Peças de Arma e +$20',
+  },
+  cientista: {
+    label: 'Cientista',
+    description: 'Pesquisador de campo com facilidade para teoria e anomalias.',
+    startingBonusText: '+2 INT e +$15',
+  },
+  vigia: {
+    label: 'Vigia',
+    description: 'Ronda noturna e reflexos rápidos para escapar do perigo.',
+    startingBonusText: '+1 AGI e 1 Adrenalina',
+  },
+};
+
+export function applyPlayerCustomization(
+  state: GameState,
+  options: { name: string; appearance: SurvivorAppearance; background: BackgroundId },
+): GameState {
+  const player = state.survivors.find((s) => !s.isBot);
+  if (!player) return state;
+
+  const trimmed = options.name.trim().slice(0, 20);
+  player.name = trimmed.length >= 2 ? trimmed : 'Sobrevivente';
+  player.appearance = { ...options.appearance };
+  player.background = options.background;
+
+  switch (options.background) {
+    case 'civil':
+      player.money += 35;
+      break;
+    case 'paramedico':
+      player.maxHp += 10;
+      player.hp = Math.min(player.maxHp, player.hp + 10);
+      addItemToInventory(
+        player,
+        createItem('kit_medico', `it_${state.nextEntityId++}`, 1, 1),
+        true,
+      );
+      break;
+    case 'mecanico':
+      player.money += 20;
+      addItemToInventory(
+        player,
+        createItem('peca_arma', `it_${state.nextEntityId++}`, 2, 1),
+        true,
+      );
+      break;
+    case 'cientista':
+      player.stats.intelligence += 2;
+      player.money += 15;
+      break;
+    case 'vigia':
+      player.stats.agility += 1;
+      player.baseSpeed += 10;
+      addItemToInventory(
+        player,
+        createItem('adrenalina', `it_${state.nextEntityId++}`, 1, 1),
+        true,
+      );
+      break;
+  }
+
   return state;
 }
 
@@ -383,7 +933,19 @@ export function buyUpgrade(
   }
 
   const ab = survivor.abilities[target];
-  if (!ab.unlocked || ab.level >= 5) return state;
+  const maxLevel = getAbilityMaxLevel(survivor, target);
+  if (!ab.unlocked || maxLevel <= 0 || ab.level >= maxLevel) {
+    if (ab.unlocked && maxLevel > 0 && ab.level >= maxLevel) {
+      addFloatingEvent(
+        state,
+        `Limite da vocação atingido (Nv ${maxLevel})!`,
+        survivor.pos,
+        '#ffb74d',
+        'system',
+      );
+    }
+    return state;
+  }
 
   survivor.money -= cost;
   ab.level += 1;

@@ -17,6 +17,20 @@ export {
   worldToTile,
   createNeighborhoodMap,
 } from './map';
-export { ITEM_CATALOG, createItem } from './items';
+export {
+  ITEM_CATALOG,
+  createItem,
+  CRAFTING_RECIPES,
+  craftRecipe,
+  useConsumable,
+  applyPlayerCustomization,
+  BACKGROUNDS,
+  getVocationForItem,
+  getVocationForAbility,
+  tryAssignVocation,
+  getAbilityMaxLevel,
+  canAddItemToInventory,
+  addItemToInventory,
+} from './items';
 export { computeBlackHolePull } from './physics';
 export { computeTopRole, calculateMvp } from './scoring';

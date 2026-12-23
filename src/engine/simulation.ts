@@ -3,12 +3,18 @@
 
 import { computeAllyInput } from './allyBot';
 import {
+  addItemToInventory,
+  applyPlayerCustomization,
   buyUpgrade,
+  canAddItemToInventory,
+  craftRecipe,
+  createItem,
   equipOrUseItem,
   getUpgradeCost,
   ITEM_CATALOG,
   syncEmergentAbilities,
   transferItem,
+  useConsumable,
 } from './items';
 import { createNeighborhoodMap, worldToTile } from './map';
 import { computeBlackHolePull, resolveMapCollision } from './physics';
@@ -25,6 +31,7 @@ import {
   type FloatingEventKind,
   type GameAction,
   type GameState,
+  type ItemId,
   type MovementStance,
   type PlayerInput,
   type SoundCueId,
@@ -317,6 +324,47 @@ function recordDamage(state: GameState, survivorId: string, amount: number, role
     (state.metrics.scoreEarnedThisIssue[survivorId] ?? 0) + amount * 0.5;
 }
 
+function maybeSpawnZombieDrop(state: GameState, zombie: ZombieState): void {
+  const rng = createRng(state.rngState);
+  const chanceRoll = rng.next();
+  let dropId: ItemId | null = null;
+
+  if (zombie.kind === 'walker' || zombie.kind === 'runner') {
+    if (chanceRoll < 0.28) {
+      const r = rng.next();
+      if (r < 0.5) dropId = 'minerio_comum';
+      else if (r < 0.8) dropId = 'peca_arma';
+      else dropId = 'kit_medico';
+    }
+  } else if (zombie.kind === 'brute' || zombie.kind === 'spitter') {
+    if (chanceRoll < 0.55) {
+      const r = rng.next();
+      if (r < 0.45) dropId = 'minerio_incomum';
+      else if (r < 0.75) dropId = 'minerio_raro';
+      else dropId = 'adrenalina';
+    }
+  } else if (zombie.kind === 'anchored_mutant') {
+    if (chanceRoll < 0.85) {
+      const r = rng.next();
+      if (r < 0.5) dropId = 'minerio_raro';
+      else if (r < 0.88) dropId = 'minerio_super_raro';
+      else dropId = 'minerio_ultra_raro';
+    }
+  }
+
+  state.rngState = rng.getState();
+  if (!dropId) return;
+
+  const id = `loot_drop_${state.nextEntityId++}`;
+  state.loot.push({
+    id,
+    pos: { x: zombie.pos.x, y: zombie.pos.y },
+    item: createItem(dropId, `it_${id}`, 1, 1),
+    collected: false,
+  });
+  pushEvent(state, 'loot', `DROP: ${ITEM_CATALOG[dropId].name}`, zombie.pos, '#ffd54f', 1.4);
+}
+
 function recordKill(state: GameState, survivorId: string, zombie: ZombieState, role: 'meleeDps' | 'rangedDps' | 'healCc'): void {
   const s = state.survivors.find((sv) => sv.id === survivorId);
   state.metrics.totalKills += 1;
@@ -328,6 +376,7 @@ function recordKill(state: GameState, survivorId: string, zombie: ZombieState, r
       (state.metrics.scoreEarnedThisIssue[survivorId] ?? 0) + zombie.scoreValue;
     s.money += 8 * state.riskMultiplier;
   }
+  maybeSpawnZombieDrop(state, zombie);
   emitSound(state, 'zombie_death', zombie.pos, 0.9);
   pushEvent(state, 'onomatopoeia', zombie.kind === 'brute' ? 'KABOOM!' : 'POW!', zombie.pos, '#ffeb3b', 0.9, 1.15);
 }
@@ -446,36 +495,20 @@ function applyActionInPlace(state: GameState, action: GameAction): GameState {
     case 'useAbility':
       handleUseAbility(state, action.survivorId, action.ability, action.targetWorld);
       return state;
-    case 'transferItem': {
-      const to = state.survivors.find((sv) => sv.id === action.toId);
-      const from = state.survivors.find((sv) => sv.id === action.fromId);
-      const hadItem =
-        !!from &&
-        (from.inventory.some((it) => it.uid === action.itemUid) ||
-          (['weapon', 'cloak', 'ring', 'boots'] as const).some(
-            (slot) => from.equipped[slot]?.uid === action.itemUid,
-          ));
-      const res = transferItem(state, action.fromId, action.toId, action.itemUid);
-      if (hadItem && to) {
-        emitSound(res, 'loot_pickup', to.pos, 0.75);
-      }
-      return res;
-    }
-    case 'equipOrUseItem': {
-      const s = state.survivors.find((sv) => sv.id === action.survivorId);
-      const item = s?.inventory.find((it) => it.uid === action.itemUid);
-      const res = equipOrUseItem(state, action.survivorId, action.itemUid);
-      if (s && item) {
-        if (item.id === 'livro_fisica_1' || item.id === 'manual_engenharia_1') {
-          emitSound(res, 'book_study', s.pos, 0.85);
-        } else if (item.id === 'capa_mago' || item.id === 'anel_magia') {
-          emitSound(res, 'magic_cloak_equip', s.pos, 0.8);
-        } else if (item.category === 'ore' || item.category === 'material') {
-          emitSound(res, 'loot_pickup', s.pos, 0.75);
-        }
-      }
-      return res;
-    }
+    case 'transferItem':
+      return transferItem(state, action.fromId, action.toId, action.itemUid);
+    case 'equipOrUseItem':
+      return equipOrUseItem(state, action.survivorId, action.itemUid);
+    case 'craft_recipe':
+      return craftRecipe(state, action.survivorId, action.recipeId);
+    case 'use_consumable':
+      return useConsumable(state, action.survivorId, action.itemUid);
+    case 'customize_player':
+      return applyPlayerCustomization(state, {
+        name: action.name,
+        appearance: action.appearance,
+        background: action.background,
+      });
     case 'buyUpgrade':
       return buyUpgrade(state, action.survivorId, action.target);
     case 'startNight':
@@ -639,8 +672,20 @@ function handleSurvivorInteract(state: GameState, s: SurvivorState): void {
     const dx = l.pos.x - s.pos.x;
     const dy = l.pos.y - s.pos.y;
     if (dx * dx + dy * dy <= 52 * 52) {
+      if (!canAddItemToInventory(s, l.item.id)) {
+        emitSound(state, 'alert', s.pos, 0.55);
+        pushEvent(
+          state,
+          'system',
+          `MOCHILA CHEIA! (${s.inventory.length}/${s.maxInventorySlots})`,
+          s.pos,
+          '#ff5252',
+          1.4,
+        );
+        return;
+      }
       l.collected = true;
-      s.inventory.push({ ...l.item });
+      addItemToInventory(s, { ...l.item });
       state.metrics.lootCollected += 1;
       emitSound(state, 'loot_pickup', l.pos, 0.8);
       pushEvent(state, 'loot', `+ ${l.item.name}`, l.pos, '#ffd54f', 1.4);
@@ -665,17 +710,28 @@ function handleSurvivorInteract(state: GameState, s: SurvivorState): void {
         state.metrics.oresMined += 1;
         s.money += o.value;
         const oreItemId = `minerio_${o.rarity}` as const;
-        s.inventory.push({
+        const oreItem = {
           uid: `it_${state.nextEntityId++}`,
           id: oreItemId,
           name: ITEM_CATALOG[oreItemId].name,
           quantity: 1,
           level: 1,
           rarity: o.rarity,
-          category: 'ore',
+          category: 'ore' as const,
           description: ITEM_CATALOG[oreItemId].description,
-        });
-        pushEvent(state, 'loot', `+$${o.value}`, o.pos, '#ffd54f', 1.4);
+        };
+        if (canAddItemToInventory(s, oreItemId)) {
+          addItemToInventory(s, oreItem);
+          pushEvent(state, 'loot', `+$${o.value}`, o.pos, '#ffd54f', 1.4);
+        } else {
+          state.loot.push({
+            id: `loot_ore_${state.nextEntityId++}`,
+            pos: { ...o.pos },
+            item: oreItem,
+            collected: false,
+          });
+          pushEvent(state, 'system', `+$${o.value} (minério no chão)`, o.pos, '#ffb74d', 1.4);
+        }
       }
       return;
     }
@@ -762,8 +818,12 @@ function applySurvivorInput(state: GameState, s: SurvivorState, input: PlayerInp
   const mx = moveLen > 1e-4 ? input.move.x / Math.max(1, moveLen) : 0;
   const my = moveLen > 1e-4 ? input.move.y / Math.max(1, moveLen) : 0;
 
+  const adrenalineMult = s.speedBuffTimer > 0 ? 1.35 : 1.0;
   const prevPos = s.pos;
-  s.vel = { x: mx * s.baseSpeed * speedMult, y: my * s.baseSpeed * speedMult };
+  s.vel = {
+    x: mx * s.baseSpeed * speedMult * adrenalineMult,
+    y: my * s.baseSpeed * speedMult * adrenalineMult,
+  };
   s.pos = resolveMapCollision(
     state.map,
     { x: s.pos.x + s.vel.x * dt, y: s.pos.y + s.vel.y * dt },
@@ -841,9 +901,10 @@ export function stepSimulation(
   state.tick += 1;
   state.time += clampedDt;
 
-  // Cooldowns & magnetic boots active window
+  // Cooldowns, speed buffs & magnetic boots active window
   for (const s of state.survivors) {
     s.attackCooldown = Math.max(0, s.attackCooldown - clampedDt);
+    s.speedBuffTimer = Math.max(0, s.speedBuffTimer - clampedDt);
     for (const key of Object.keys(s.abilities) as AbilityId[]) {
       const ab = s.abilities[key];
       ab.cooldown = Math.max(0, ab.cooldown - clampedDt);

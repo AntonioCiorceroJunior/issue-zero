@@ -196,53 +196,78 @@ export function createNeighborhoodMap(
     });
   };
 
-  // Starter neighborhood discovery ring right around the base
-  pushLoot('livro_fisica_1', { x: 15, y: 17 });
-  pushLoot('manual_engenharia_1', { x: 20, y: 17 });
-  pushLoot('m4a4', { x: 17, y: 14 });
-  pushLoot('espada_longa', { x: 19, y: 21 });
-  pushLoot('capa_mago', { x: 14, y: 19 });
-  pushLoot('anel_magia', { x: 21, y: 19 });
-  pushLoot('bota_magnetica', { x: 16, y: 21 });
-  pushLoot('peca_arma', { x: 20, y: 15 });
+  // Starter basic supplies near the base (no artificial ring of high-tier gear!)
+  pushLoot('kit_medico', { x: 16, y: 17 });
+  pushLoot('peca_arma', { x: 20, y: 17 });
 
-  // Building interiors guaranteed loot
-  pushLoot('capa_mago', { x: 7, y: 8 }, 'casa_azul');
+  // Building interiors thematic guaranteed loot
+  pushLoot('espada_longa', { x: 7, y: 8 }, 'casa_azul');
   pushLoot('peca_arma', { x: 9, y: 8 }, 'casa_azul');
+  pushLoot('kit_medico', { x: 10, y: 9 }, 'casa_azul');
 
-  pushLoot('anel_magia', { x: 26, y: 8 }, 'farmacia_central');
-  pushLoot('peca_arma', { x: 28, y: 9 }, 'farmacia_central');
+  pushLoot('kit_medico', { x: 26, y: 8 }, 'farmacia_central');
+  pushLoot('adrenalina', { x: 28, y: 8 }, 'farmacia_central');
+  pushLoot('kit_medico', { x: 28, y: 9 }, 'farmacia_central');
 
   pushLoot('livro_fisica_1', { x: 8, y: 25 }, 'lab_fisica');
-  pushLoot('bota_magnetica', { x: 10, y: 26 }, 'lab_fisica');
+  pushLoot('minerio_incomum', { x: 10, y: 26 }, 'lab_fisica');
+  pushLoot('adrenalina', { x: 11, y: 25 }, 'lab_fisica');
 
   pushLoot('manual_engenharia_1', { x: 25, y: 25 }, 'oficina_engenheiro');
   pushLoot('m4a4', { x: 27, y: 26 }, 'oficina_engenheiro');
+  pushLoot('bota_magnetica', { x: 28, y: 25 }, 'oficina_engenheiro', Math.min(5, 1 + Math.floor(editionNumber / 2)));
+  pushLoot('peca_arma', { x: 26, y: 27 }, 'oficina_engenheiro');
 
-  pushLoot('espada_longa', { x: 16, y: 7 }, 'mansao_bairro');
-  pushLoot('bota_magnetica', { x: 19, y: 7 }, 'mansao_bairro', Math.min(5, 1 + Math.floor(editionNumber / 2)));
+  pushLoot('capa_mago', { x: 16, y: 7 }, 'mansao_bairro');
+  pushLoot('anel_magia', { x: 19, y: 7 }, 'mansao_bairro');
+  pushLoot('minerio_raro', { x: 18, y: 6 }, 'mansao_bairro');
 
-  // Tiered OreNodes scattered around yards & outer streets
+  // Tiered OreNodes following the real rarity pyramid (~55% comum, ~25% incomum, ~13% raro, ~5% super_raro, max 1 ultra_raro in Edição #1)
   const orePlacements: Array<{ tile: Vec2; rarity: OreRarity }> = [
+    // Common (~55%)
     { tile: { x: 12, y: 15 }, rarity: 'comum' },
     { tile: { x: 22, y: 15 }, rarity: 'comum' },
+    { tile: { x: 21, y: 31 }, rarity: 'comum' },
+    { tile: { x: 7, y: 14 }, rarity: 'comum' },
+    { tile: { x: 29, y: 14 }, rarity: 'comum' },
+    { tile: { x: 13, y: 28 }, rarity: 'comum' },
+    { tile: { x: 24, y: 20 }, rarity: 'comum' },
+    { tile: { x: 11, y: 20 }, rarity: 'comum' },
+    { tile: { x: 8, y: 4 }, rarity: 'comum' },
+    // Uncommon (~25%)
     { tile: { x: 12, y: 21 }, rarity: 'incomum' },
     { tile: { x: 22, y: 21 }, rarity: 'incomum' },
+    { tile: { x: 27, y: 4 }, rarity: 'incomum' },
+    { tile: { x: 6, y: 30 }, rarity: 'incomum' },
+    // Rare (~13%)
     { tile: { x: 4, y: 13 }, rarity: 'raro' },
     { tile: { x: 31, y: 13 }, rarity: 'raro' },
+    // Super Rare (~5%)
     { tile: { x: 4, y: 28 }, rarity: 'super_raro' },
-    { tile: { x: 31, y: 28 }, rarity: 'super_raro' },
-    { tile: { x: 14, y: 31 }, rarity: 'ultra_raro' },
-    { tile: { x: 21, y: 31 }, rarity: 'comum' },
+    // Ultra Rare (max 1 on Edition #1, distant & dangerous corner)
+    { tile: { x: 31, y: 31 }, rarity: 'ultra_raro' },
   ];
 
-  // Add a couple extra randomized ores per edition using deterministic RNG
-  const extraRarities: OreRarity[] = ['comum', 'incomum', 'raro', 'super_raro', 'ultra_raro'];
-  for (let i = 0; i < 4; i++) {
+  // Add a couple extra randomized ores per edition using deterministic RNG following the rarity pyramid
+  const rollOreRarity = (): OreRarity => {
+    const roll = rng.next();
+    if (roll < 0.55) return 'comum';
+    if (roll < 0.80) return 'incomum';
+    if (roll < 0.93) return 'raro';
+    if (roll < 0.98) return 'super_raro';
+    return 'ultra_raro';
+  };
+
+  let ultraRareCount = orePlacements.filter((o) => o.rarity === 'ultra_raro').length;
+  for (let i = 0; i < 3; i++) {
     const tx = rng.nextInt(2, MAP_WIDTH - 3);
     const ty = rng.nextInt(2, MAP_HEIGHT - 3);
-    if (tiles[ty][tx] === 'grass') {
-      const rarity = extraRarities[Math.min(extraRarities.length - 1, rng.nextInt(0, Math.min(4, 1 + editionNumber)))];
+    if (tiles[ty][tx] === 'grass' && !orePlacements.some((o) => o.tile.x === tx && o.tile.y === ty)) {
+      let rarity = rollOreRarity();
+      if (editionNumber === 1 && rarity === 'ultra_raro' && ultraRareCount >= 1) {
+        rarity = 'super_raro';
+      }
+      if (rarity === 'ultra_raro') ultraRareCount += 1;
       orePlacements.push({ tile: { x: tx, y: ty }, rarity });
     }
   }
