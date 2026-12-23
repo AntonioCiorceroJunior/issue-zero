@@ -802,9 +802,9 @@ export class ComicRenderer {
             ASPHALT_FALLBACK_COLOR,
             { stroke: 'rgba(18, 20, 24, 0.35)', lineWidth: 0.6 },
           );
-          // Faded yellow stripes along central avenues (x=17/18, y=17/18) and outer ring
-          const isHorizAvenue = (ty === 17 || ty === 18) && tx % 2 === 0 && (tx < 16 || tx > 19);
-          const isVertAvenue = (tx === 17 || tx === 18) && ty % 2 === 0 && (ty < 16 || ty > 19);
+          // Single faded yellow center line along central avenues (x=17, y=17) and outer ring
+          const isHorizAvenue = ty === 17 && tx % 2 === 0 && (tx < 16 || tx > 19);
+          const isVertAvenue = tx === 17 && ty % 2 === 0 && (ty < 16 || ty > 19);
           const isOuterRingH = (ty === 3 || ty === height - 4) && tx % 3 === 1 && tx > 4 && tx < width - 5;
           const isOuterRingV = (tx === 3 || tx === width - 4) && ty % 3 === 1 && ty > 4 && ty < height - 5;
           if (isHorizAvenue || isOuterRingH) {
