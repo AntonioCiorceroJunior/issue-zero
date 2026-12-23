@@ -15,6 +15,26 @@ export interface CarProp {
   color: string;
   roofColor: string;
   damaged: boolean;
+  headlightsOn?: boolean;
+}
+
+export type StreetDetailKind =
+  | 'manhole'
+  | 'puddle'
+  | 'traffic_cone'
+  | 'barricade'
+  | 'trash_can'
+  | 'mailbox'
+  | 'leaf_pile'
+  | 'tire_marks';
+
+export interface StreetDetailProp {
+  id: string;
+  kind: StreetDetailKind;
+  pos: Vec2;
+  angle: number;
+  scale: number;
+  variant: number;
 }
 
 export type TreeKind = 'pine' | 'autumn_oak' | 'autumn_birch';
@@ -99,6 +119,7 @@ export interface WorldProps {
   lampPosts: LampPostProp[];
   baseProps: BasePropItem[];
   furniture: FurnitureProp[];
+  streetDetails: StreetDetailProp[];
 }
 
 function hashSeed(input: string): number {
@@ -355,6 +376,8 @@ export function generateWorldProps(map: GameMap): WorldProps {
       continue;
     }
     const pal = carPalettes[i % carPalettes.length];
+    const headlightsOn =
+      (c.tx === 8 && c.ty === 17) || (c.tx === 27 && c.ty === 18);
     cars.push({
       id: `car_${i + 1}`,
       kind: c.kind,
@@ -363,7 +386,17 @@ export function generateWorldProps(map: GameMap): WorldProps {
       color: pal.body,
       roofColor: pal.roof,
       damaged: rng() > 0.45,
+      headlightsOn,
     });
+  }
+  // Ensure at least 2 avenue cars have headlights on if layout differs
+  const litCount = cars.filter((car) => car.headlightsOn).length;
+  if (litCount < 2) {
+    for (let i = 0; i < cars.length && cars.filter((c) => c.headlightsOn).length < 2; i++) {
+      if (!cars[i].headlightsOn && cars[i].facing === 'x') {
+        cars[i].headlightsOn = true;
+      }
+    }
   }
 
   // 3. Dense trees in yards & perimeter borders (away from doors, streets, base, buildings, ores)
@@ -504,6 +537,128 @@ export function generateWorldProps(map: GameMap): WorldProps {
   // 8. Interior furniture
   const furniture = buildBuildingFurniture(map);
 
+  // 9. Deterministic Street Dressing (manholes, puddles, cones, barricades, trash cans, mailboxes, leaf piles, tire marks)
+  const streetDetails: StreetDetailProp[] = [];
+  const nearBase = (pos: Vec2, pad = ts * 2.2) =>
+    Math.hypot(pos.x - map.basePos.x, pos.y - map.basePos.y) < map.baseRadius + pad;
+  const nearAnyCar = (pos: Vec2, pad = ts * 1.15) =>
+    cars.some((c) => Math.hypot(c.pos.x - pos.x, c.pos.y - pos.y) < pad);
+  const addDetail = (
+    kind: StreetDetailKind,
+    tx: number,
+    ty: number,
+    angle = 0,
+    scale = 1,
+    allowIntersection = false,
+  ) => {
+    if (tx < 0 || ty < 0 || tx >= map.width || ty >= map.height) return;
+    if (!allowIntersection && inIntersection(tx, ty)) return;
+    if (isNearDoor(tx, ty, map.buildings, 1)) return;
+    const pos = tileCenter(tx, ty, ts);
+    if (nearBase(pos)) return;
+    if (kind !== 'tire_marks' && kind !== 'puddle' && nearAnyCar(pos, ts * 0.9)) return;
+    streetDetails.push({
+      id: `sd_${kind}_${streetDetails.length + 1}`,
+      kind,
+      pos,
+      angle,
+      scale,
+      variant: Math.floor(rng() * 3),
+    });
+  };
+
+  // Manholes along road lanes
+  const manholeCoords: Array<[number, number]> = [
+    [7, 16],
+    [13, 18],
+    [22, 16],
+    [29, 18],
+    [16, 8],
+    [18, 28],
+    [12, 3],
+    [26, 32],
+  ];
+  for (const [tx, ty] of manholeCoords) {
+    if (map.tiles[ty]?.[tx] === 'street') addDetail('manhole', tx, ty, 0, 1);
+  }
+
+  // Reflective puddles on asphalt & edges
+  const puddleCoords: Array<[number, number]> = [
+    [11, 17],
+    [24, 17],
+    [17, 12],
+    [18, 24],
+    [6, 3],
+    [29, 3],
+    [3, 14],
+    [32, 20],
+    [14, 32],
+    [21, 32],
+  ];
+  for (const [tx, ty] of puddleCoords) {
+    if (map.tiles[ty]?.[tx] === 'street') {
+      addDetail('puddle', tx, ty, rng() * Math.PI, 0.85 + rng() * 0.4);
+    }
+  }
+
+  // Traffic cones & police barricades framing road hazards (away from doors/base/intersection)
+  const coneCoords: Array<[number, number]> = [
+    [13, 16],
+    [13, 19],
+    [22, 16],
+    [22, 19],
+    [16, 13],
+    [19, 22],
+    [9, 18],
+    [26, 17],
+  ];
+  for (const [tx, ty] of coneCoords) {
+    if (map.tiles[ty]?.[tx] === 'street') addDetail('traffic_cone', tx, ty, 0, 0.92 + rng() * 0.16);
+  }
+
+  const barricadeCoords: Array<[number, number, number]> = [
+    [13, 15, 0],
+    [22, 20, 0],
+    [15, 13, 1],
+    [20, 22, 1],
+  ];
+  for (const [tx, ty, orient] of barricadeCoords) {
+    if (map.tiles[ty]?.[tx] === 'street') addDetail('barricade', tx, ty, orient, 1);
+  }
+
+  // Tire skid marks on straight road segments
+  const tireMarkCoords: Array<[number, number, number]> = [
+    [6, 17, 0],
+    [25, 18, 0],
+    [17, 9, 1],
+    [18, 29, 1],
+    [21, 3, 0],
+    [18, 32, 0],
+  ];
+  for (const [tx, ty, orient] of tireMarkCoords) {
+    if (map.tiles[ty]?.[tx] === 'street') addDetail('tire_marks', tx, ty, orient, 1);
+  }
+
+  // Sidewalk trash cans, mailboxes & autumnal leaf piles
+  let sideIdx = 0;
+  for (const key of sidewalkTiles) {
+    const [txStr, tyStr] = key.split(',');
+    const tx = parseInt(txStr, 10);
+    const ty = parseInt(tyStr, 10);
+    if (isNearDoor(tx, ty, map.buildings, 1) || inIntersection(tx, ty)) continue;
+    const pos = tileCenter(tx, ty, ts);
+    if (nearBase(pos, ts * 1.8)) continue;
+    sideIdx++;
+    const roll = rng();
+    if (sideIdx % 7 === 0 && roll < 0.72) {
+      addDetail('trash_can', tx, ty, 0, 0.95 + rng() * 0.12);
+    } else if (sideIdx % 9 === 0 && roll < 0.78) {
+      addDetail('mailbox', tx, ty, 0, 1);
+    } else if (roll < 0.16) {
+      addDetail('leaf_pile', tx, ty, rng() * Math.PI * 2, 0.8 + rng() * 0.45);
+    }
+  }
+
   return {
     sidewalkTiles,
     cars,
@@ -513,6 +668,7 @@ export function generateWorldProps(map: GameMap): WorldProps {
     lampPosts,
     baseProps,
     furniture,
+    streetDetails,
   };
 }
 
@@ -640,9 +796,26 @@ export function drawCarProp(
     viewH,
     zoom,
   );
-  ctx.fillStyle = '#c8c092';
+  if (car.headlightsOn) {
+    const hlGlow = ctx.createRadialGradient(
+      frontPt.x,
+      frontPt.y - bodyH * 0.42 * zoom,
+      0.5,
+      frontPt.x,
+      frontPt.y - bodyH * 0.42 * zoom,
+      11 * zoom,
+    );
+    hlGlow.addColorStop(0, 'rgba(255, 245, 200, 0.95)');
+    hlGlow.addColorStop(0.45, 'rgba(255, 224, 150, 0.45)');
+    hlGlow.addColorStop(1, 'rgba(255, 200, 110, 0)');
+    ctx.fillStyle = hlGlow;
+    ctx.beginPath();
+    ctx.arc(frontPt.x, frontPt.y - bodyH * 0.42 * zoom, 11 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = car.headlightsOn ? '#fff4c8' : '#c8c092';
   ctx.beginPath();
-  ctx.arc(frontPt.x, frontPt.y - bodyH * 0.42 * zoom, 2.1 * zoom, 0, Math.PI * 2);
+  ctx.arc(frontPt.x, frontPt.y - bodyH * 0.42 * zoom, (car.headlightsOn ? 2.5 : 2.1) * zoom, 0, Math.PI * 2);
   ctx.fill();
 
   const tailPt = worldToScreen(
@@ -1160,4 +1333,515 @@ function darkenHex(hex: string, factor: number): string {
   const g = Math.max(0, Math.min(255, Math.round(((n >> 8) & 255) * factor)));
   const b = Math.max(0, Math.min(255, Math.round((n & 255) * factor)));
   return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
+
+/**
+ * Computes world-space headlight beam origin and direction for cars with active headlights.
+ */
+export function getCarHeadlightWorldParams(
+  car: CarProp,
+): { pos: Vec2; dir: Vec2; range: number; color: string } | null {
+  if (!car.headlightsOn) return null;
+  const isX = car.facing === 'x';
+  const halfLen = (car.kind === 'van' ? 52 : car.kind === 'pickup' ? 50 : 46) * 0.5;
+  return {
+    pos: isX
+      ? { x: car.pos.x + halfLen + 2, y: car.pos.y }
+      : { x: car.pos.x, y: car.pos.y + halfLen + 2 },
+    dir: isX ? { x: 1, y: 0 } : { x: 0, y: 1 },
+    range: 260,
+    color: '#ffe6ad',
+  };
+}
+
+/**
+ * Draws rich Project Zomboid-style street dressing details on roads and sidewalks.
+ */
+export function drawStreetDetail(
+  ctx: CanvasRenderingContext2D,
+  detail: StreetDetailProp,
+  time: number,
+  isNight: boolean,
+  camera: Vec2,
+  viewW: number,
+  viewH: number,
+  zoom: number,
+): void {
+  const sp = worldToScreen(detail.pos, camera, viewW, viewH, zoom);
+  const s = detail.scale * zoom;
+  ctx.save();
+
+  switch (detail.kind) {
+    case 'manhole': {
+      // Recessed cast-iron manhole cover with subtle rust rim & crosshatch
+      ctx.fillStyle = '#202428';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, 13 * s, 6.8 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#383d42';
+      ctx.strokeStyle = '#534538';
+      ctx.lineWidth = Math.max(0.8, 1.3 * s);
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, 10.6 * s, 5.4 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#202327';
+      ctx.lineWidth = Math.max(0.7, 0.9 * s);
+      ctx.beginPath();
+      ctx.moveTo(sp.x - 7 * s, sp.y);
+      ctx.lineTo(sp.x + 7 * s, sp.y);
+      ctx.moveTo(sp.x, sp.y - 3.6 * s);
+      ctx.lineTo(sp.x, sp.y + 3.6 * s);
+      ctx.stroke();
+      break;
+    }
+
+    case 'puddle': {
+      const shimmer = 0.5 + 0.5 * Math.sin(time * 1.4 + detail.variant * 2.1);
+      // Dark wet asphalt rim
+      ctx.fillStyle = 'rgba(18, 22, 26, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, 20 * s, 10.5 * s, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      // Reflective sky/light water body
+      const grad = ctx.createRadialGradient(
+        sp.x - 4 * s,
+        sp.y - 2 * s,
+        1,
+        sp.x,
+        sp.y,
+        18 * s,
+      );
+      if (isNight) {
+        grad.addColorStop(0, `rgba(115, 148, 185, ${(0.3 + shimmer * 0.08).toFixed(3)})`);
+        grad.addColorStop(0.55, 'rgba(34, 48, 66, 0.42)');
+        grad.addColorStop(1, 'rgba(18, 24, 34, 0.12)');
+      } else {
+        grad.addColorStop(0, `rgba(148, 168, 182, ${(0.28 + shimmer * 0.06).toFixed(3)})`);
+        grad.addColorStop(0.6, 'rgba(66, 78, 88, 0.34)');
+        grad.addColorStop(1, 'rgba(32, 38, 44, 0.1)');
+      }
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, 17 * s, 8.6 * s, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(sp.x + 11 * s, sp.y + 3 * s, 8 * s, 4 * s, -0.2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+
+    case 'traffic_cone': {
+      // Cast shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(sp.x + 4 * s, sp.y + 2 * s, 8.5 * s, 4 * s, 0.15, 0, Math.PI * 2);
+      ctx.fill();
+      // Rubber base
+      ctx.fillStyle = '#24272b';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y, 6.8 * s, 3.6 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Orange worn cone body
+      ctx.fillStyle = '#c85a1e';
+      ctx.beginPath();
+      ctx.moveTo(sp.x - 4.8 * s, sp.y - 0.5 * s);
+      ctx.lineTo(sp.x + 4.8 * s, sp.y - 0.5 * s);
+      ctx.lineTo(sp.x + 1.4 * s, sp.y - 14 * s);
+      ctx.lineTo(sp.x - 1.4 * s, sp.y - 14 * s);
+      ctx.closePath();
+      ctx.fill();
+      // Reflective white collar
+      ctx.fillStyle = isNight ? '#f4f0dc' : '#d2cec0';
+      ctx.beginPath();
+      ctx.moveTo(sp.x - 3.4 * s, sp.y - 5.2 * s);
+      ctx.lineTo(sp.x + 3.4 * s, sp.y - 5.2 * s);
+      ctx.lineTo(sp.x + 2.4 * s, sp.y - 9.2 * s);
+      ctx.lineTo(sp.x - 2.4 * s, sp.y - 9.2 * s);
+      ctx.closePath();
+      ctx.fill();
+      break;
+    }
+
+    case 'barricade': {
+      const horiz = detail.angle === 0;
+      const len = 18 * s;
+      const dx = horiz ? len : -len * 0.5;
+      const dy = horiz ? len * 0.5 : len * 0.5;
+      // Shadow
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.lineWidth = Math.max(2, 4 * s);
+      ctx.beginPath();
+      ctx.moveTo(sp.x - dx + 4 * s, sp.y - dy + 3 * s);
+      ctx.lineTo(sp.x + dx + 4 * s, sp.y + dy + 3 * s);
+      ctx.stroke();
+      // Legs
+      ctx.strokeStyle = '#3b3d40';
+      ctx.lineWidth = Math.max(1.4, 2.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(sp.x - dx * 0.72, sp.y - dy * 0.72);
+      ctx.lineTo(sp.x - dx * 0.72, sp.y - dy * 0.72 - 15 * s);
+      ctx.moveTo(sp.x + dx * 0.72, sp.y + dy * 0.72);
+      ctx.lineTo(sp.x + dx * 0.72, sp.y + dy * 0.72 - 15 * s);
+      ctx.stroke();
+      // Plank rail
+      ctx.strokeStyle = isNight ? '#e6d8b5' : '#cfc5ad';
+      ctx.lineWidth = Math.max(3, 5.8 * s);
+      ctx.beginPath();
+      ctx.moveTo(sp.x - dx * 0.85, sp.y - dy * 0.85 - 12 * s);
+      ctx.lineTo(sp.x + dx * 0.85, sp.y + dy * 0.85 - 12 * s);
+      ctx.stroke();
+      // Hazard orange reflective diagonal stripes
+      ctx.strokeStyle = isNight ? '#f06e28' : '#b84b1a';
+      ctx.lineWidth = Math.max(2, 3.2 * s);
+      for (const f of [-0.55, -0.1, 0.35]) {
+        const px = sp.x + dx * f;
+        const py = sp.y + dy * f - 12 * s;
+        ctx.beginPath();
+        ctx.moveTo(px - 2.5 * s, py - 2.2 * s);
+        ctx.lineTo(px + 2.5 * s, py + 2.2 * s);
+        ctx.stroke();
+      }
+      break;
+    }
+
+    case 'trash_can': {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(sp.x + 4 * s, sp.y + 2 * s, 8.5 * s, 4.2 * s, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = detail.variant === 0 ? '#4d575d' : '#3a4a3c';
+      ctx.fillRect(sp.x - 5.5 * s, sp.y - 16 * s, 11 * s, 16 * s);
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.fillRect(sp.x, sp.y - 16 * s, 5.5 * s, 16 * s);
+      ctx.fillStyle = detail.variant === 0 ? '#657077' : '#4a5c4c';
+      ctx.beginPath();
+      ctx.ellipse(sp.x, sp.y - 16 * s, 6.2 * s, 3.1 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1f2326';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      break;
+    }
+
+    case 'mailbox': {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+      ctx.beginPath();
+      ctx.ellipse(sp.x + 4 * s, sp.y + 2 * s, 7 * s, 3 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Wooden post
+      ctx.fillStyle = '#5a4532';
+      ctx.fillRect(sp.x - 1.6 * s, sp.y - 18 * s, 3.2 * s, 18 * s);
+      // Blue/steel box
+      ctx.fillStyle = detail.variant === 0 ? '#3a546d' : '#4d565e';
+      ctx.fillRect(sp.x - 5.5 * s, sp.y - 23 * s, 11 * s, 6.5 * s);
+      ctx.fillStyle = '#992d28'; // tiny red flag
+      ctx.fillRect(sp.x + 3.8 * s, sp.y - 25.5 * s, 1.8 * s, 4 * s);
+      break;
+    }
+
+    case 'leaf_pile': {
+      const colors = ['#7d542d', '#8e4824', '#694526', '#9a6e32', '#5f3b22'];
+      for (let i = 0; i < 9; i++) {
+        const ox = Math.cos(detail.angle + i * 2.1) * (4 + (i % 3) * 4.5) * s;
+        const oy = Math.sin(detail.angle + i * 1.9) * (2.5 + (i % 2) * 2.8) * s;
+        ctx.fillStyle = colors[(i + detail.variant) % colors.length];
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.ellipse(sp.x + ox, sp.y + oy, 3.5 * s, 1.7 * s, detail.angle + i, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
+
+    case 'tire_marks': {
+      const isX = detail.angle === 0;
+      const dx = isX ? 28 : 0;
+      const dy = isX ? 0 : 28;
+      const offX = isX ? 0 : 6;
+      const offY = isX ? 6 : 0;
+      ctx.strokeStyle = 'rgba(14, 15, 18, 0.34)';
+      ctx.lineWidth = Math.max(1.6, 3.2 * s);
+      for (const side of [-1, 1]) {
+        const p1 = worldToScreen(
+          { x: detail.pos.x - dx + side * offX, y: detail.pos.y - dy + side * offY },
+          camera,
+          viewW,
+          viewH,
+          zoom,
+        );
+        const p2 = worldToScreen(
+          { x: detail.pos.x + dx + side * offX, y: detail.pos.y + dy + side * offY },
+          camera,
+          viewW,
+          viewH,
+          zoom,
+        );
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+      break;
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Projects a soft directional cast shadow to the southeast/east from a building footprint.
+ */
+export function drawBuildingCastShadow(
+  ctx: CanvasRenderingContext2D,
+  building: BuildingDef,
+  tileSize: number,
+  camera: Vec2,
+  viewW: number,
+  viewH: number,
+  zoom: number,
+): void {
+  const x0 = building.bounds.x * tileSize;
+  const y0 = building.bounds.y * tileSize;
+  const x1 = (building.bounds.x + building.bounds.w) * tileSize;
+  const y1 = (building.bounds.y + building.bounds.h) * tileSize;
+  const shiftX = tileSize * 0.95;
+  const shiftY = tileSize * 0.58;
+
+  const drawShadowPoly = (ox: number, oy: number, alpha: number) => {
+    const p1 = worldToScreen({ x: x1, y: y0 }, camera, viewW, viewH, zoom);
+    const p2 = worldToScreen({ x: x1 + ox, y: y0 + oy }, camera, viewW, viewH, zoom);
+    const p3 = worldToScreen({ x: x1 + ox, y: y1 + oy }, camera, viewW, viewH, zoom);
+    const p4 = worldToScreen({ x: x0 + ox, y: y1 + oy }, camera, viewW, viewH, zoom);
+    const p5 = worldToScreen({ x: x0, y: y1 }, camera, viewW, viewH, zoom);
+    const p6 = worldToScreen({ x: x1, y: y1 }, camera, viewW, viewH, zoom);
+
+    ctx.fillStyle = `rgba(6, 10, 14, ${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
+    ctx.lineTo(p4.x, p4.y);
+    ctx.lineTo(p5.x, p5.y);
+    ctx.lineTo(p6.x, p6.y);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  ctx.save();
+  // Soft outer penumbra + sharper core contact shadow
+  drawShadowPoly(shiftX * 1.25, shiftY * 1.25, 0.14);
+  drawShadowPoly(shiftX * 0.72, shiftY * 0.72, 0.24);
+  ctx.restore();
+}
+
+/**
+ * Draws signature exterior facade storytelling details per building ID.
+ */
+export function drawBuildingFacadeDetails(
+  ctx: CanvasRenderingContext2D,
+  building: BuildingDef,
+  tileSize: number,
+  isNight: boolean,
+  time: number,
+  camera: Vec2,
+  viewW: number,
+  viewH: number,
+  zoom: number,
+): void {
+  const doorWorld = {
+    x: (building.doorTile.x + 0.5) * tileSize,
+    y: (building.doorTile.y + 0.5) * tileSize,
+  };
+  const dp = worldToScreen(doorWorld, camera, viewW, viewH, zoom);
+  const { x, y, w, h } = building.bounds;
+  ctx.save();
+
+  switch (building.id) {
+    case 'farmacia_central': {
+      // Teal awning over the entrance
+      const aLeft = worldToScreen(
+        { x: (building.doorTile.x - 0.6) * tileSize, y: (building.doorTile.y + 1.05) * tileSize },
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      const aRight = worldToScreen(
+        { x: (building.doorTile.x + 1.6) * tileSize, y: (building.doorTile.y + 1.05) * tileSize },
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      const lift = 36 * zoom;
+      ctx.fillStyle = '#1f6e66';
+      ctx.strokeStyle = '#103c38';
+      ctx.lineWidth = Math.max(1, 1.2 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(aLeft.x, aLeft.y - lift - 8 * zoom);
+      ctx.lineTo(aRight.x, aRight.y - lift - 8 * zoom);
+      ctx.lineTo(aRight.x + 4 * zoom, aRight.y - lift + 6 * zoom);
+      ctx.lineTo(aLeft.x + 4 * zoom, aLeft.y - lift + 6 * zoom);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Luminous green pharmacy cross sign (glows warmly at night!)
+      const signX = dp.x + 16 * zoom;
+      const signY = dp.y - 68 * zoom;
+      const pulse = 0.88 + Math.sin(time * 2.8) * 0.12;
+      if (isNight) {
+        const glow = ctx.createRadialGradient(signX, signY, 2, signX, signY, 34 * zoom);
+        glow.addColorStop(0, `rgba(74, 240, 152, ${(0.62 * pulse).toFixed(3)})`);
+        glow.addColorStop(0.5, `rgba(42, 196, 120, ${(0.22 * pulse).toFixed(3)})`);
+        glow.addColorStop(1, 'rgba(42, 196, 120, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(signX, signY, 34 * zoom, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#183328';
+      ctx.fillRect(signX - 8 * zoom, signY - 8 * zoom, 16 * zoom, 16 * zoom);
+      ctx.fillStyle = isNight ? '#58ff9c' : '#32ba72';
+      ctx.fillRect(signX - 2.4 * zoom, signY - 6 * zoom, 4.8 * zoom, 12 * zoom);
+      ctx.fillRect(signX - 6 * zoom, signY - 2.4 * zoom, 12 * zoom, 4.8 * zoom);
+      break;
+    }
+
+    case 'oficina_engenheiro': {
+      // Stacked worn tires beside entrance
+      const tirePos = worldToScreen(
+        { x: (building.doorTile.x - 1.2) * tileSize, y: (building.doorTile.y - 0.15) * tileSize },
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      for (let i = 0; i < 3; i++) {
+        ctx.fillStyle = i % 2 === 0 ? '#1b1d20' : '#25282c';
+        ctx.strokeStyle = '#0e0f11';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.ellipse(tirePos.x, tirePos.y - i * 4.5 * zoom, 8.5 * zoom, 4.2 * zoom, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Oil barrel cluster near entrance
+      const barrelPos = worldToScreen(
+        { x: (building.doorTile.x + 2.1) * tileSize, y: (building.doorTile.y - 0.1) * tileSize },
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      ctx.fillStyle = '#733828';
+      ctx.fillRect(barrelPos.x - 6 * zoom, barrelPos.y - 18 * zoom, 12 * zoom, 18 * zoom);
+      ctx.fillStyle = '#8c4835';
+      ctx.beginPath();
+      ctx.ellipse(barrelPos.x, barrelPos.y - 18 * zoom, 6 * zoom, 3 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Weathered metal garage plaque above door
+      ctx.fillStyle = '#4e5459';
+      ctx.strokeStyle = '#222629';
+      ctx.lineWidth = 1;
+      ctx.fillRect(dp.x - 18 * zoom, dp.y - 54 * zoom, 36 * zoom, 10 * zoom);
+      ctx.strokeRect(dp.x - 18 * zoom, dp.y - 54 * zoom, 36 * zoom, 10 * zoom);
+      ctx.fillStyle = '#c88c42';
+      ctx.fillRect(dp.x - 14 * zoom, dp.y - 50.5 * zoom, 28 * zoom, 3 * zoom);
+      break;
+    }
+
+    case 'lab_fisica': {
+      // Metallic rooftop/facade antenna with pulsing cyan LED
+      const antPos = worldToScreen(
+        { x: (x + w * 0.72) * tileSize, y: (y + 0.35) * tileSize },
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      const baseY = antPos.y - 46 * zoom;
+      const topY = baseY - 38 * zoom;
+      ctx.strokeStyle = '#8e9aa6';
+      ctx.lineWidth = Math.max(1.2, 1.8 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(antPos.x, baseY);
+      ctx.lineTo(antPos.x, topY);
+      ctx.moveTo(antPos.x - 7 * zoom, topY + 12 * zoom);
+      ctx.lineTo(antPos.x + 7 * zoom, topY + 12 * zoom);
+      ctx.stroke();
+
+      const blink = 0.55 + 0.45 * Math.sin(time * 3.6);
+      const ledColor = `rgba(64, 224, 255, ${(isNight ? 0.95 : 0.6) * blink})`;
+      const glow = ctx.createRadialGradient(antPos.x, topY, 0.5, antPos.x, topY, (isNight ? 18 : 10) * zoom);
+      glow.addColorStop(0, ledColor);
+      glow.addColorStop(1, 'rgba(40, 200, 255, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(antPos.x, topY, (isNight ? 18 : 10) * zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8cf2ff';
+      ctx.beginPath();
+      ctx.arc(antPos.x, topY, 2.2 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Exterior metallic air duct near north wall
+      const duct = buildIsoBox(
+        (x + w * 0.25) * tileSize,
+        (y + 0.2) * tileSize,
+        14,
+        10,
+        24,
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      drawQuad(ctx, duct.west, '#7e8994', '#2c343d', 0.85);
+      drawQuad(ctx, duct.south, '#5d6770', '#2c343d', 0.85);
+      drawQuad(ctx, duct.top, '#94a0ab', '#2c343d', 0.85);
+      break;
+    }
+
+    case 'casa_azul':
+    case 'mansao_bairro': {
+      // Concrete/wooden front porch step right in front of the door
+      const stepBox = buildIsoBox(
+        (building.doorTile.x + 0.5) * tileSize,
+        (building.doorTile.y + 0.95) * tileSize,
+        22,
+        11,
+        5,
+        camera,
+        viewW,
+        viewH,
+        zoom,
+      );
+      drawQuad(ctx, stepBox.west, '#827b70', '#38342e', 0.8);
+      drawQuad(ctx, stepBox.south, '#645e55', '#38342e', 0.8);
+      drawQuad(ctx, stepBox.top, '#968f83', '#38342e', 0.8);
+
+      // Discreet flanking planter boxes (jardineiras)
+      const isMansao = building.id === 'mansao_bairro';
+      for (const side of [-1, 1]) {
+        const px = (building.doorTile.x + 0.5 + side * (isMansao ? 1.3 : 1.05)) * tileSize;
+        const py = (building.doorTile.y + 0.92) * tileSize;
+        const planter = buildIsoBox(px, py, 9, 6, 8, camera, viewW, viewH, zoom);
+        drawQuad(ctx, planter.west, '#6b4f3a', '#2b1e16', 0.8);
+        drawQuad(ctx, planter.south, '#4f3a2a', '#2b1e16', 0.8);
+        drawQuad(ctx, planter.top, '#3d5235', '#24301f', 0.7);
+        const pp = worldToScreen({ x: px, y: py }, camera, viewW, viewH, zoom);
+        ctx.fillStyle = isMansao ? '#7a4b52' : '#4a6440';
+        ctx.beginPath();
+        ctx.ellipse(pp.x, pp.y - 10 * zoom, 6 * zoom, 4 * zoom, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Avoid unused var warning if bounds height is referenced later
+      void h;
+      break;
+    }
+  }
+
+  ctx.restore();
 }

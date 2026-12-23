@@ -165,25 +165,38 @@ function buildGrassCanvas(variant: 0 | 1 | 2): HTMLCanvasElement {
   ctx.fillRect(0, 0, size, size);
 
   // Subtle organic earth / damp moss patches
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 24; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rx = 5 + rand() * 14;
-    const ry = 4 + rand() * 10;
-    ctx.fillStyle = rand() > 0.35 ? darkPalette[variant] : '#4a4332';
-    ctx.globalAlpha = 0.22 + rand() * 0.2;
+    const rx = 5 + rand() * 15;
+    const ry = 4 + rand() * 11;
+    const patchRoll = rand();
+    ctx.fillStyle =
+      patchRoll > 0.55
+        ? darkPalette[variant]
+        : patchRoll > 0.25
+          ? '#4a4332'
+          : '#314231';
+    ctx.globalAlpha = 0.2 + rand() * 0.22;
     ctx.beginPath();
     ctx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  // Tiny damp soil flecks for organic Zomboid texture
+  for (let i = 0; i < 85; i++) {
+    ctx.fillStyle = rand() > 0.5 ? '#2b261c' : '#3d3426';
+    ctx.globalAlpha = 0.16 + rand() * 0.18;
+    ctx.fillRect(rand() * size, rand() * size, 1.4, 1.2);
+  }
+
   // Lighter dry grass patches
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 15; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 4 + rand() * 10;
+    const r = 4 + rand() * 11;
     ctx.fillStyle = lightPalette[variant];
-    ctx.globalAlpha = 0.18 + rand() * 0.16;
+    ctx.globalAlpha = 0.16 + rand() * 0.18;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -191,33 +204,40 @@ function buildGrassCanvas(variant: 0 | 1 | 2): HTMLCanvasElement {
 
   // Grass tufts & blade clusters
   ctx.lineWidth = 1;
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 52; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const h = 2.5 + rand() * 4;
-    ctx.globalAlpha = 0.35 + rand() * 0.25;
+    const h = 2.5 + rand() * 4.5;
+    ctx.globalAlpha = 0.32 + rand() * 0.28;
     ctx.strokeStyle = rand() > 0.45 ? lightPalette[variant] : darkPalette[variant];
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.lineTo(x + (rand() - 0.5) * 3, y - h);
+    ctx.lineTo(x + (rand() - 0.5) * 3.2, y - h);
     ctx.moveTo(x + 1.5, y);
     ctx.lineTo(x + 2 + (rand() - 0.5) * 3, y - h * 0.85);
     ctx.stroke();
   }
 
   // Scattered autumnal dry leaves (more prominent on variant 1 & 2)
-  const leafCount = variant === 0 ? 7 : variant === 1 ? 14 : 10;
-  const leafColors = ['#7c5832', '#8f4f2b', '#6b472a', '#946d34'];
+  const leafCount = variant === 0 ? 10 : variant === 1 ? 18 : 14;
+  const leafColors = ['#7c5832', '#8f4f2b', '#6b472a', '#946d34', '#7a3f26'];
   for (let i = 0; i < leafCount; i++) {
     const x = rand() * size;
     const y = rand() * size;
+    const lw = 2.1 + rand() * 1.8;
+    const lh = 0.95 + rand() * 0.85;
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(rand() * Math.PI * 2);
-    ctx.globalAlpha = 0.55 + rand() * 0.3;
+    ctx.globalAlpha = 0.26;
+    ctx.fillStyle = '#181410';
+    ctx.beginPath();
+    ctx.ellipse(0.6, 0.7, lw, lh, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.58 + rand() * 0.28;
     ctx.fillStyle = leafColors[Math.floor(rand() * leafColors.length)];
     ctx.beginPath();
-    ctx.ellipse(0, 0, 2.2 + rand() * 1.6, 1 + rand() * 0.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, lw, lh, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
@@ -234,16 +254,16 @@ function buildAsphaltCanvas(): HTMLCanvasElement {
   ctx.fillStyle = '#2f3338';
   ctx.fillRect(0, 0, size, size);
 
-  // Darker worn tire-track patches
-  for (let i = 0; i < 16; i++) {
-    ctx.fillStyle = rand() > 0.5 ? '#282c31' : '#353a40';
-    ctx.globalAlpha = 0.3 + rand() * 0.25;
+  // Darker worn tire-track patches & edge wear
+  for (let i = 0; i < 20; i++) {
+    ctx.fillStyle = rand() > 0.5 ? '#262a2f' : '#363b42';
+    ctx.globalAlpha = 0.28 + rand() * 0.26;
     ctx.beginPath();
     ctx.ellipse(
       rand() * size,
       rand() * size,
-      6 + rand() * 14,
-      4 + rand() * 10,
+      6 + rand() * 15,
+      3.5 + rand() * 10,
       rand() * Math.PI,
       0,
       Math.PI * 2,
@@ -251,21 +271,51 @@ function buildAsphaltCanvas(): HTMLCanvasElement {
     ctx.fill();
   }
 
-  // Fine mineral aggregate grain
-  for (let i = 0; i < 420; i++) {
+  // Subtle curb/wear dust band near top and bottom edges
+  const wearTop = ctx.createLinearGradient(0, 0, 0, 12);
+  wearTop.addColorStop(0, 'rgba(68, 66, 60, 0.22)');
+  wearTop.addColorStop(1, 'rgba(68, 66, 60, 0)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = wearTop;
+  ctx.fillRect(0, 0, size, 12);
+
+  // Subtle oil stains
+  for (let i = 0; i < 3; i++) {
+    const ox = 16 + rand() * (size - 32);
+    const oy = 16 + rand() * (size - 32);
+    const r = 7 + rand() * 10;
+    const oil = ctx.createRadialGradient(ox, oy, 1, ox, oy, r);
+    oil.addColorStop(0, 'rgba(16, 17, 20, 0.42)');
+    oil.addColorStop(0.65, 'rgba(28, 34, 38, 0.16)');
+    oil.addColorStop(1, 'rgba(16, 17, 20, 0)');
+    ctx.fillStyle = oil;
+    ctx.beginPath();
+    ctx.ellipse(ox, oy, r, r * 0.72, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Fine mineral aggregate grain (multi-toned quartz/basalt)
+  for (let i = 0; i < 540; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const bright = rand();
-    ctx.fillStyle = bright > 0.65 ? '#484d54' : bright > 0.3 ? '#24272b' : '#3b3f45';
-    ctx.globalAlpha = 0.25 + rand() * 0.35;
-    ctx.fillRect(x, y, 1.2, 1.2);
+    ctx.fillStyle =
+      bright > 0.78
+        ? '#555b63'
+        : bright > 0.55
+          ? '#464b52'
+          : bright > 0.28
+            ? '#23262a'
+            : '#393d43';
+    ctx.globalAlpha = 0.24 + rand() * 0.36;
+    ctx.fillRect(x, y, 1.1 + (bright > 0.85 ? 0.5 : 0), 1.1);
   }
 
-  // Hairline asphalt cracks
-  ctx.strokeStyle = '#1b1d21';
+  // Hairline asphalt cracks & sealed tar seam
+  ctx.strokeStyle = '#191b1f';
   ctx.lineWidth = 0.9;
-  ctx.globalAlpha = 0.6;
-  for (let c = 0; c < 4; c++) {
+  ctx.globalAlpha = 0.62;
+  for (let c = 0; c < 5; c++) {
     let x = rand() * size;
     let y = rand() * size;
     ctx.beginPath();
@@ -277,6 +327,14 @@ function buildAsphaltCanvas(): HTMLCanvasElement {
     }
     ctx.stroke();
   }
+  ctx.strokeStyle = '#202327';
+  ctx.lineWidth = 1.6;
+  ctx.globalAlpha = 0.32;
+  ctx.beginPath();
+  ctx.moveTo(0, 62);
+  ctx.lineTo(size * 0.52, 60);
+  ctx.lineTo(size, 63);
+  ctx.stroke();
 
   ctx.globalAlpha = 1;
   return canvas;
@@ -300,17 +358,45 @@ function buildSidewalkCanvas(): HTMLCanvasElement {
     }
   }
 
-  // Pitting and weathering speckles
-  for (let i = 0; i < 240; i++) {
-    ctx.fillStyle = rand() > 0.5 ? '#52565a' : '#787d82';
-    ctx.globalAlpha = 0.18 + rand() * 0.22;
-    ctx.fillRect(rand() * size, rand() * size, 1.5, 1.5);
+  // Organic dampness / scuff stains along concrete slabs
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = rand() > 0.45 ? '#4e5256' : '#575c4f';
+    ctx.globalAlpha = 0.14 + rand() * 0.14;
+    ctx.beginPath();
+    ctx.ellipse(
+      rand() * size,
+      rand() * size,
+      5 + rand() * 10,
+      4 + rand() * 8,
+      rand() * Math.PI,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
   }
 
+  // Pitting and weathering speckles
+  for (let i = 0; i < 290; i++) {
+    ctx.fillStyle = rand() > 0.5 ? '#4f5357' : '#7d8287';
+    ctx.globalAlpha = 0.18 + rand() * 0.24;
+    ctx.fillRect(rand() * size, rand() * size, 1.4, 1.4);
+  }
+
+  // Soft recessed shadow beside expansion joints
+  ctx.strokeStyle = 'rgba(26, 30, 34, 0.34)';
+  ctx.lineWidth = 2.6;
+  ctx.globalAlpha = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(slab - 0.8, 0);
+  ctx.lineTo(slab - 0.8, size);
+  ctx.moveTo(0, slab - 0.8);
+  ctx.lineTo(size, slab - 0.8);
+  ctx.stroke();
+
   // Expansion joints
-  ctx.strokeStyle = '#3f4347';
+  ctx.strokeStyle = '#383c40';
   ctx.lineWidth = 1.2;
-  ctx.globalAlpha = 0.65;
+  ctx.globalAlpha = 0.78;
   ctx.beginPath();
   ctx.moveTo(slab, 0);
   ctx.lineTo(slab, size);
@@ -322,15 +408,24 @@ function buildSidewalkCanvas(): HTMLCanvasElement {
   ctx.lineTo(0, size);
   ctx.stroke();
 
+  // Subtle moss specks trapped in joints
+  for (let i = 0; i < 14; i++) {
+    const alongX = rand() > 0.5;
+    const pos = rand() * size;
+    ctx.fillStyle = '#4a573e';
+    ctx.globalAlpha = 0.28 + rand() * 0.22;
+    ctx.fillRect(alongX ? pos : slab - 1.5, alongX ? slab - 1.5 : pos, 2.2, 2.2);
+  }
+
   // Light chamfer highlight next to joint
-  ctx.strokeStyle = '#7e8388';
-  ctx.lineWidth = 0.8;
-  ctx.globalAlpha = 0.35;
+  ctx.strokeStyle = '#84898f';
+  ctx.lineWidth = 0.85;
+  ctx.globalAlpha = 0.38;
   ctx.beginPath();
-  ctx.moveTo(slab + 1, 0);
-  ctx.lineTo(slab + 1, size);
-  ctx.moveTo(0, slab + 1);
-  ctx.lineTo(size, slab + 1);
+  ctx.moveTo(slab + 1.2, 0);
+  ctx.lineTo(slab + 1.2, size);
+  ctx.moveTo(0, slab + 1.2);
+  ctx.lineTo(size, slab + 1.2);
   ctx.stroke();
 
   ctx.globalAlpha = 1;
@@ -886,5 +981,88 @@ export function drawAsphaltRoadStripe(
   ctx.moveTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
   ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws clean yet weathered isometric zebra crosswalk stripes across a road tile.
+ */
+export function drawCrosswalkStripe(
+  ctx: CanvasRenderingContext2D,
+  wx: number,
+  wy: number,
+  tileSize: number,
+  orientation: 'h' | 'v',
+  camera: Vec2,
+  viewW: number,
+  viewH: number,
+  zoom: number,
+): void {
+  const stripeCount = 4;
+  const barThickness = 0.11;
+  const barStart = 0.14;
+  const barEnd = 0.86;
+  const spacing = 1 / stripeCount;
+
+  ctx.save();
+  for (let i = 0; i < stripeCount; i++) {
+    const center = (i + 0.5) * spacing;
+    const t0 = center - barThickness * 0.5;
+    const t1 = center + barThickness * 0.5;
+
+    const c0 =
+      orientation === 'h'
+        ? worldToScreen({ x: wx + tileSize * barStart, y: wy + tileSize * t0 }, camera, viewW, viewH, zoom)
+        : worldToScreen({ x: wx + tileSize * t0, y: wy + tileSize * barStart }, camera, viewW, viewH, zoom);
+    const c1 =
+      orientation === 'h'
+        ? worldToScreen({ x: wx + tileSize * barEnd, y: wy + tileSize * t0 }, camera, viewW, viewH, zoom)
+        : worldToScreen({ x: wx + tileSize * t1, y: wy + tileSize * barStart }, camera, viewW, viewH, zoom);
+    const c2 =
+      orientation === 'h'
+        ? worldToScreen({ x: wx + tileSize * barEnd, y: wy + tileSize * t1 }, camera, viewW, viewH, zoom)
+        : worldToScreen({ x: wx + tileSize * t1, y: wy + tileSize * barEnd }, camera, viewW, viewH, zoom);
+    const c3 =
+      orientation === 'h'
+        ? worldToScreen({ x: wx + tileSize * barStart, y: wy + tileSize * t1 }, camera, viewW, viewH, zoom)
+        : worldToScreen({ x: wx + tileSize * t0, y: wy + tileSize * barEnd }, camera, viewW, viewH, zoom);
+
+    // Subtle dark edge shadow for painted thermoplastic depth
+    ctx.fillStyle = 'rgba(18, 20, 24, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(c0.x, c0.y + 1);
+    ctx.lineTo(c1.x, c1.y + 1);
+    ctx.lineTo(c2.x, c2.y + 1);
+    ctx.lineTo(c3.x, c3.y + 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faded weathered white stripe
+    const wearAlpha = i % 2 === 0 ? 0.6 : 0.52;
+    ctx.fillStyle = `rgba(216, 214, 202, ${wearAlpha})`;
+    ctx.beginPath();
+    ctx.moveTo(c0.x, c0.y);
+    ctx.lineTo(c1.x, c1.y);
+    ctx.lineTo(c2.x, c2.y);
+    ctx.lineTo(c3.x, c3.y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Faint worn tire scuff gap cutting softly across the middle of the bar
+    const scuffA =
+      orientation === 'h'
+        ? worldToScreen({ x: wx + tileSize * 0.45, y: wy + tileSize * t0 }, camera, viewW, viewH, zoom)
+        : worldToScreen({ x: wx + tileSize * t0, y: wy + tileSize * 0.45 }, camera, viewW, viewH, zoom);
+    const scuffB =
+      orientation === 'h'
+        ? worldToScreen({ x: wx + tileSize * 0.54, y: wy + tileSize * t1 }, camera, viewW, viewH, zoom)
+        : worldToScreen({ x: wx + tileSize * t1, y: wy + tileSize * 0.54 }, camera, viewW, viewH, zoom);
+    ctx.strokeStyle = 'rgba(42, 46, 51, 0.28)';
+    ctx.lineWidth = Math.max(1.2, 2.2 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(scuffA.x, scuffA.y);
+    ctx.lineTo(scuffB.x, scuffB.y);
+    ctx.stroke();
+  }
   ctx.restore();
 }

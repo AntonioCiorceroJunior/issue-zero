@@ -22,6 +22,13 @@ export interface MuzzleFlashLight {
   intensity?: number;
 }
 
+export interface HeadlightSpec {
+  pos: Vec2;
+  dir: Vec2;
+  range?: number;
+  color?: string;
+}
+
 export interface LightingParams {
   camera: Vec2;
   viewW: number;
@@ -34,6 +41,7 @@ export interface LightingParams {
   time: number;
   extraLights?: ExtraLight[];
   muzzleFlashes?: MuzzleFlashLight[];
+  headlights?: HeadlightSpec[];
   basePos?: Vec2;
 }
 
@@ -114,17 +122,18 @@ export class AtmosphericLighting {
       time,
       extraLights,
       muzzleFlashes,
+      headlights,
     } = params;
     const basePos = params.basePos ?? state.map.basePos;
     const { darkness, duskTint } = this.computeDarknessFactor(state);
 
-    // 1. Subtle overcast autumnal color wash (always present during day/dusk)
-    if (darkness < 0.8) {
+    // 1. Cinematic color grading wash (cool overcast autumnal day; warm dusk shift)
+    if (darkness < 0.85) {
       mainCtx.save();
       mainCtx.fillStyle =
         duskTint > 0.01
-          ? `rgba(72, 42, 24, ${0.14 * duskTint})`
-          : 'rgba(38, 46, 54, 0.09)';
+          ? `rgba(74, 42, 24, ${0.15 * duskTint})`
+          : 'rgba(34, 46, 54, 0.1)';
       mainCtx.fillRect(0, 0, viewW, viewH);
       mainCtx.restore();
     }
@@ -227,6 +236,35 @@ export class AtmosphericLighting {
       lctx.closePath();
       lctx.fill();
 
+      // Punch dynamic car headlight cones out of darkness
+      if (headlights) {
+        const hlHalfAngle = (28 * Math.PI) / 180;
+        for (const hl of headlights) {
+          const origin = worldToScreen(hl.pos, camera, viewW, viewH, zoom);
+          const target = worldToScreen(
+            { x: hl.pos.x + hl.dir.x * 100, y: hl.pos.y + hl.dir.y * 100 },
+            camera,
+            viewW,
+            viewH,
+            zoom,
+          );
+          const hAngle = Math.atan2(target.y - origin.y, target.x - origin.x);
+          const hLen = (hl.range ?? 260) * zoom * s;
+          const hx = origin.x * s;
+          const hy = origin.y * s;
+          const hGrad = lctx.createRadialGradient(hx, hy, hLen * 0.04, hx, hy, hLen);
+          hGrad.addColorStop(0, 'rgba(0,0,0,0.92)');
+          hGrad.addColorStop(0.6, 'rgba(0,0,0,0.68)');
+          hGrad.addColorStop(1, 'rgba(0,0,0,0)');
+          lctx.fillStyle = hGrad;
+          lctx.beginPath();
+          lctx.moveTo(hx, hy);
+          lctx.arc(hx, hy, hLen, hAngle - hlHalfAngle, hAngle + hlHalfAngle);
+          lctx.closePath();
+          lctx.fill();
+        }
+      }
+
       lctx.restore();
 
       // Composite half-res lightmap onto main canvas smoothly
@@ -235,7 +273,13 @@ export class AtmosphericLighting {
       mainCtx.drawImage(this.lightCanvas, 0, 0, viewW, viewH);
       mainCtx.restore();
 
-      // 3. Subtle warm additive flashlight cone beam & atmospheric glow overlays
+      // Subtle deep steel-blue cinematic grading at night
+      mainCtx.save();
+      mainCtx.fillStyle = `rgba(12, 24, 42, ${(0.09 * darkness).toFixed(3)})`;
+      mainCtx.fillRect(0, 0, viewW, viewH);
+      mainCtx.restore();
+
+      // 3. Subtle warm additive flashlight cone beam, headlights & multi-layer bloom
       mainCtx.save();
       mainCtx.globalCompositeOperation = 'lighter';
 
@@ -259,17 +303,94 @@ export class AtmosphericLighting {
       mainCtx.closePath();
       mainCtx.fill();
 
-      // Additive warm amber halos for visible street lamps
+      // Dual-layer realistic car headlight cones + soft lens bloom
+      if (headlights) {
+        for (const hl of headlights) {
+          const origin = worldToScreen(hl.pos, camera, viewW, viewH, zoom);
+          const target = worldToScreen(
+            { x: hl.pos.x + hl.dir.x * 100, y: hl.pos.y + hl.dir.y * 100 },
+            camera,
+            viewW,
+            viewH,
+            zoom,
+          );
+          const hAngle = Math.atan2(target.y - origin.y, target.x - origin.x);
+          const rangePx = (hl.range ?? 260) * zoom;
+          const color = hl.color ?? '#ffe6ad';
+
+          // Outer soft wide cone
+          const outerGrad = mainCtx.createRadialGradient(
+            origin.x,
+            origin.y,
+            rangePx * 0.03,
+            origin.x,
+            origin.y,
+            rangePx,
+          );
+          outerGrad.addColorStop(0, colorWithAlpha(color, 0.2 * darkness));
+          outerGrad.addColorStop(0.55, colorWithAlpha(color, 0.08 * darkness));
+          outerGrad.addColorStop(1, colorWithAlpha(color, 0));
+          mainCtx.fillStyle = outerGrad;
+          mainCtx.beginPath();
+          mainCtx.moveTo(origin.x, origin.y);
+          mainCtx.arc(origin.x, origin.y, rangePx, hAngle - 0.46, hAngle + 0.46);
+          mainCtx.closePath();
+          mainCtx.fill();
+
+          // Inner bright core cone
+          const innerLen = rangePx * 0.72;
+          const innerGrad = mainCtx.createRadialGradient(
+            origin.x,
+            origin.y,
+            innerLen * 0.02,
+            origin.x,
+            origin.y,
+            innerLen,
+          );
+          innerGrad.addColorStop(0, colorWithAlpha('#fff5d6', 0.24 * darkness));
+          innerGrad.addColorStop(0.6, colorWithAlpha(color, 0.09 * darkness));
+          innerGrad.addColorStop(1, colorWithAlpha(color, 0));
+          mainCtx.fillStyle = innerGrad;
+          mainCtx.beginPath();
+          mainCtx.moveTo(origin.x, origin.y);
+          mainCtx.arc(origin.x, origin.y, innerLen, hAngle - 0.2, hAngle + 0.2);
+          mainCtx.closePath();
+          mainCtx.fill();
+
+          // Soft lamp lens bloom
+          const lensR = 28 * zoom;
+          const lensGrad = mainCtx.createRadialGradient(origin.x, origin.y, 1, origin.x, origin.y, lensR);
+          lensGrad.addColorStop(0, colorWithAlpha('#fff9e4', 0.42 * darkness));
+          lensGrad.addColorStop(1, colorWithAlpha(color, 0));
+          mainCtx.fillStyle = lensGrad;
+          mainCtx.beginPath();
+          mainCtx.arc(origin.x, origin.y, lensR, 0, Math.PI * 2);
+          mainCtx.fill();
+        }
+      }
+
+      // Multi-layer warm amber bloom for visible street lamps
       for (let i = 0; i < lampPosts.length; i++) {
         const sp = worldToScreen(lampPosts[i].pos, camera, viewW, viewH, zoom);
-        const rad = 110 * zoom;
+        const rad = 132 * zoom;
         if (sp.x + rad < 0 || sp.y + rad < 0 || sp.x - rad > viewW || sp.y - rad > viewH) continue;
-        const g = mainCtx.createRadialGradient(sp.x, sp.y - 45 * zoom, 2, sp.x, sp.y - 10 * zoom, rad);
-        g.addColorStop(0, `rgba(255, 192, 95, ${(0.15 * darkness).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(255, 160, 60, 0)');
-        mainCtx.fillStyle = g;
+        // Wide outer atmospheric amber halo
+        const outer = mainCtx.createRadialGradient(sp.x, sp.y - 45 * zoom, 2, sp.x, sp.y - 10 * zoom, rad);
+        outer.addColorStop(0, `rgba(255, 192, 95, ${(0.16 * darkness).toFixed(3)})`);
+        outer.addColorStop(0.55, `rgba(255, 162, 62, ${(0.06 * darkness).toFixed(3)})`);
+        outer.addColorStop(1, 'rgba(255, 148, 50, 0)');
+        mainCtx.fillStyle = outer;
         mainCtx.beginPath();
         mainCtx.arc(sp.x, sp.y - 10 * zoom, rad, 0, Math.PI * 2);
+        mainCtx.fill();
+        // Tighter bright bulb core bloom
+        const coreR = 38 * zoom;
+        const core = mainCtx.createRadialGradient(sp.x, sp.y - 54 * zoom, 1, sp.x, sp.y - 54 * zoom, coreR);
+        core.addColorStop(0, `rgba(255, 236, 178, ${(0.34 * darkness).toFixed(3)})`);
+        core.addColorStop(1, 'rgba(255, 196, 102, 0)');
+        mainCtx.fillStyle = core;
+        mainCtx.beginPath();
+        mainCtx.arc(sp.x, sp.y - 54 * zoom, coreR, 0, Math.PI * 2);
         mainCtx.fill();
       }
 
@@ -331,9 +452,39 @@ export class AtmosphericLighting {
     }
     mainCtx.restore();
 
-    // 5. Subtle screen-space vignette & drifting dust/ash particles
+    // 5. Drifting low atmospheric fog, screen-space vignette & drifting dust/ash particles
+    this.drawDriftingFog(mainCtx, viewW, viewH, time, darkness);
     this.drawVignette(mainCtx, viewW, viewH, 0.22 + darkness * 0.24);
     this.drawAmbientMotes(mainCtx, viewW, viewH, time, darkness > 0.3 ? 'rgba(220, 225, 210, 0.22)' : 'rgba(235, 220, 190, 0.2)');
+  }
+
+  private drawDriftingFog(
+    ctx: CanvasRenderingContext2D,
+    viewW: number,
+    viewH: number,
+    time: number,
+    darkness: number,
+  ): void {
+    ctx.save();
+    const baseAlpha = darkness > 0.3 ? 0.045 : 0.035;
+    const rgb = darkness > 0.3 ? '138, 164, 190' : '198, 206, 202';
+    const bands = 4;
+    for (let i = 0; i < bands; i++) {
+      const speed = 10 + i * 5.5;
+      const bw = viewW * (0.55 + (i % 2) * 0.22);
+      const bh = 95 + (i % 3) * 38;
+      const span = viewW + bw * 1.4;
+      const x = ((time * speed + i * span * 0.31) % span) - bw * 0.7;
+      const y = viewH * (0.24 + i * 0.19) + Math.sin(time * 0.32 + i * 1.7) * 26;
+      const grad = ctx.createRadialGradient(x, y, 10, x, y, bw * 0.5);
+      grad.addColorStop(0, `rgba(${rgb}, ${(baseAlpha * (0.85 + (i % 2) * 0.25)).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(x, y, bw * 0.5, bh, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawVignette(
