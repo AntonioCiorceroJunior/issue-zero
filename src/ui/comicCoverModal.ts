@@ -77,7 +77,7 @@ export class ComicCoverModal {
     mvpTitle.textContent = `★ MVP DA EDIÇÃO: ${cover.mvpHeroTitle}`;
     const mvpBadge = document.createElement('span');
     mvpBadge.className = 'iz-badge iz-badge--red';
-    mvpBadge.style.background = '#e63946';
+    mvpBadge.style.background = '#c43434';
     mvpBadge.style.color = '#fff';
     mvpBadge.textContent = cover.mvpBadge;
     mvpBanner.append(mvpTitle, mvpBadge);
