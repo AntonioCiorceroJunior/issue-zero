@@ -42,6 +42,7 @@ export class InventoryModal {
   private shopTabBtn: HTMLButtonElement;
   private callbacks: InventoryModalCallbacks;
   private lastState: GameState | null = null;
+  private lastSignature = '';
   private isOpen = false;
 
   constructor(callbacks: InventoryModalCallbacks) {
@@ -125,10 +126,55 @@ export class InventoryModal {
   public refresh(state: GameState): void {
     this.lastState = state;
     if (!this.isOpen) return;
+    const sig = this.computeSignature(state);
+    if (sig === this.lastSignature) return;
     this.render(state);
   }
 
+  private computeSignature(state: GameState): string {
+    const player = state.survivors.find((s) => !s.isBot);
+    const ally = state.survivors.find((s) => s.isBot);
+    const encodeItems = (items: ItemInstance[]) =>
+      items.map((it) => `${it.uid}:${it.quantity}:${it.level}`).join(',');
+    const encodeEquipped = (eq: SurvivorState['equipped']) =>
+      `${eq.weapon?.uid ?? ''}:${eq.weapon?.level ?? ''}|${eq.cloak?.uid ?? ''}|${eq.ring?.uid ?? ''}|${eq.boots?.uid ?? ''}`;
+
+    const pSig = player
+      ? [
+          Math.floor(player.money),
+          Math.ceil(player.hp),
+          player.stats.strength,
+          player.stats.agility,
+          player.stats.vitality,
+          player.stats.intelligence,
+          encodeEquipped(player.equipped),
+          encodeItems(player.inventory),
+          ABILITY_LABELS.map((a) => {
+            const ab = player.abilities[a.key];
+            return `${a.key}:${ab.unlocked ? 1 : 0}:${ab.level}`;
+          }).join(','),
+          player.studiedBooks.join(','),
+        ].join(';')
+      : 'none';
+
+    const aSig = ally
+      ? [
+          ally.name,
+          Math.floor(ally.money),
+          encodeEquipped(ally.equipped),
+          encodeItems(ally.inventory),
+        ].join(';')
+      : 'none';
+
+    return `${this.tab}||${pSig}||${aSig}`;
+  }
+
   private render(state: GameState): void {
+    const savedScrolls = Array.from(
+      this.body.querySelectorAll<HTMLElement>('.iz-item-list'),
+    ).map((el) => el.scrollTop);
+
+    this.lastSignature = this.computeSignature(state);
     this.invTabBtn.className = `iz-btn ${this.tab === 'inventory' ? 'iz-btn--yellow' : ''}`;
     this.shopTabBtn.className = `iz-btn ${this.tab === 'shop' ? 'iz-btn--yellow' : ''}`;
 
@@ -142,6 +188,13 @@ export class InventoryModal {
     } else {
       this.body.appendChild(this.buildShopView(state, player));
     }
+
+    const newLists = this.body.querySelectorAll<HTMLElement>('.iz-item-list');
+    newLists.forEach((el, idx) => {
+      if (savedScrolls[idx] !== undefined) {
+        el.scrollTop = savedScrolls[idx];
+      }
+    });
   }
 
   private buildInventoryView(
@@ -234,6 +287,14 @@ export class InventoryModal {
         this.callbacks.onEquipOrUse(owner.id, item.uid),
       );
       actions.appendChild(useBtn);
+    } else if (item.category === 'ore' || item.category === 'material') {
+      const sellBtn = document.createElement('button');
+      sellBtn.className = 'iz-btn iz-btn--yellow';
+      sellBtn.textContent = 'Vender';
+      sellBtn.addEventListener('click', () =>
+        this.callbacks.onEquipOrUse(owner.id, item.uid),
+      );
+      actions.appendChild(sellBtn);
     }
 
     if (other) {
@@ -299,8 +360,16 @@ export class InventoryModal {
 
       const btn = document.createElement('button');
       btn.className = 'iz-btn iz-btn--emerald';
-      btn.textContent = ab.unlocked ? `Subir ($${cost})` : `Destravar ($${cost})`;
-      btn.disabled = player.money < cost;
+      if (!ab.unlocked) {
+        btn.textContent = 'Requer livro/item';
+        btn.disabled = true;
+      } else if (ab.level >= 5) {
+        btn.textContent = 'MAX';
+        btn.disabled = true;
+      } else {
+        btn.textContent = `Subir ($${cost})`;
+        btn.disabled = player.money < cost;
+      }
       btn.addEventListener('click', () =>
         this.callbacks.onBuyUpgrade(player.id, a.key),
       );

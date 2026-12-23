@@ -223,7 +223,9 @@ export class HudView {
             : state.phase === 'extracted'
               ? 'EXTRAÍDO'
               : 'FIM';
-    this.phaseBadge.textContent = `${phaseLabel} • ${formatTimer(state.phaseTimer)}`;
+    this.phaseBadge.textContent = isNight
+      ? `NOITE • ${state.zombies.length + state.nightSpawnRemaining} zumbis`
+      : `${phaseLabel} • ${formatTimer(state.phaseTimer)}`;
     this.phaseBadge.className = `iz-badge ${isNight ? 'iz-badge--night' : 'iz-badge--day'}`;
 
     const baseRatio = Math.max(
