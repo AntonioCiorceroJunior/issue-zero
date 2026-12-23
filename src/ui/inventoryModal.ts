@@ -1,8 +1,14 @@
-import type {
-  AbilityId,
-  GameState,
-  ItemInstance,
-  SurvivorState,
+import {
+  MAX_INVENTORY_SLOTS,
+  ORE_COLORS,
+  type AbilityId,
+  type CraftingRecipe,
+  type CraftingRecipeId,
+  type GameState,
+  type ItemId,
+  type ItemInstance,
+  type SurvivorState,
+  type VocationId,
 } from '../engine/types';
 
 export type UpgradeTarget =
@@ -17,6 +23,9 @@ export interface InventoryModalCallbacks {
   onEquipOrUse: (survivorId: string, itemUid: string) => void;
   onTransfer: (fromId: string, toId: string, itemUid: string) => void;
   onBuyUpgrade: (survivorId: string, target: UpgradeTarget) => void;
+  recipes?: CraftingRecipe[];
+  onCraftRecipe?: (recipeId: CraftingRecipeId) => void;
+  onUseConsumable?: (itemUid: string) => void;
 }
 
 const STAT_LABELS: Array<{ key: 'strength' | 'agility' | 'vitality' | 'intelligence'; label: string }> = [
@@ -34,12 +43,115 @@ const ABILITY_LABELS: Array<{ key: AbilityId; label: string }> = [
   { key: 'deploy_extractor', label: 'Extrator de Minério' },
 ];
 
+const VOCATION_LABELS: Record<VocationId, string> = {
+  fisico: 'Físico',
+  engenheiro: 'Engenheiro',
+  arcanista: 'Arcanista',
+  vanguarda: 'Vanguarda',
+};
+
+const ITEM_SHORT_LABELS: Partial<Record<ItemId, string>> = {
+  minerio_comum: 'Minério Comum',
+  minerio_incomum: 'Minério Incomum',
+  minerio_raro: 'Minério Raro',
+  minerio_super_raro: 'Minério Super Raro',
+  minerio_ultra_raro: 'Minério Ultra Raro',
+  peca_arma: 'Peça de Arma',
+  kit_medico: 'Kit Médico',
+  adrenalina: 'Adrenalina',
+  m4a4: 'M4A4 Tática',
+  bota_magnetica: 'Bota Magnética',
+};
+
+const FALLBACK_CRAFTING_RECIPES: CraftingRecipe[] = [
+  {
+    id: 'craft_kit_medico',
+    name: 'Kit Médico',
+    description: 'Restaura +35 HP imediatamente em combate ([Q]).',
+    ingredients: [{ itemId: 'minerio_comum', quantity: 2 }],
+    moneyCost: 30,
+    resultItemId: 'kit_medico',
+    resultQuantity: 1,
+    resultRarity: 'comum',
+  },
+  {
+    id: 'craft_adrenalina',
+    name: 'Adrenalina',
+    description: 'Concede +35% de velocidade de movimento por 8s ([Q]).',
+    ingredients: [{ itemId: 'minerio_incomum', quantity: 2 }],
+    moneyCost: 45,
+    resultItemId: 'adrenalina',
+    resultQuantity: 1,
+    resultRarity: 'incomum',
+  },
+  {
+    id: 'craft_upgrade_weapon',
+    name: 'Reforço de Arma',
+    description: 'Aprimora o nível da arma atualmente equipada.',
+    ingredients: [
+      { itemId: 'peca_arma', quantity: 2 },
+      { itemId: 'minerio_incomum', quantity: 1 },
+    ],
+    moneyCost: 120,
+    upgradesEquippedWeapon: true,
+    resultRarity: 'raro',
+  },
+  {
+    id: 'craft_m4a4',
+    name: 'M4A4 Tática',
+    description: 'Forja um fuzil tático confiável para defesa de médio alcance.',
+    ingredients: [
+      { itemId: 'peca_arma', quantity: 3 },
+      { itemId: 'minerio_raro', quantity: 2 },
+    ],
+    moneyCost: 220,
+    resultItemId: 'm4a4',
+    resultQuantity: 1,
+    resultRarity: 'raro',
+  },
+  {
+    id: 'craft_bota_magnetica',
+    name: 'Bota Magnética',
+    description: 'Ancora o sobrevivente contra o puxão do Buraco Negro.',
+    ingredients: [
+      { itemId: 'minerio_raro', quantity: 2 },
+      { itemId: 'minerio_super_raro', quantity: 1 },
+    ],
+    moneyCost: 260,
+    resultItemId: 'bota_magnetica',
+    resultQuantity: 1,
+    resultRarity: 'super_raro',
+  },
+  {
+    id: 'craft_nucleo_obra_prima',
+    name: 'Núcleo Obra-Prima',
+    description: 'Combina minérios lendários para elevar seu equipamento ao ápice.',
+    ingredients: [
+      { itemId: 'minerio_raro', quantity: 2 },
+      { itemId: 'minerio_super_raro', quantity: 1 },
+      { itemId: 'minerio_ultra_raro', quantity: 1 },
+    ],
+    moneyCost: 450,
+    upgradesEquippedWeapon: true,
+    resultRarity: 'ultra_raro',
+  },
+];
+
+function countItemInInventory(owner: SurvivorState, itemId: ItemId): number {
+  let total = 0;
+  for (const it of owner.inventory) {
+    if (it.id === itemId) total += it.quantity;
+  }
+  return total;
+}
+
 export class InventoryModal {
   public readonly element: HTMLDivElement;
-  private tab: 'inventory' | 'shop' = 'inventory';
+  private tab: 'inventory' | 'shop' | 'forge' = 'inventory';
   private body: HTMLDivElement;
   private invTabBtn: HTMLButtonElement;
   private shopTabBtn: HTMLButtonElement;
+  private forgeTabBtn: HTMLButtonElement;
   private callbacks: InventoryModalCallbacks;
   private lastState: GameState | null = null;
   private lastSignature = '';
@@ -91,7 +203,15 @@ export class InventoryModal {
       if (this.lastState) this.render(this.lastState);
     });
 
-    tabs.append(this.invTabBtn, this.shopTabBtn);
+    this.forgeTabBtn = document.createElement('button');
+    this.forgeTabBtn.className = 'iz-btn';
+    this.forgeTabBtn.textContent = 'Forja / Crafting';
+    this.forgeTabBtn.addEventListener('click', () => {
+      this.tab = 'forge';
+      if (this.lastState) this.render(this.lastState);
+    });
+
+    tabs.append(this.invTabBtn, this.shopTabBtn, this.forgeTabBtn);
 
     this.body = document.createElement('div');
     modal.append(header, tabs, this.body);
@@ -102,7 +222,7 @@ export class InventoryModal {
     return this.isOpen;
   }
 
-  public show(tab: 'inventory' | 'shop', state: GameState): void {
+  public show(tab: 'inventory' | 'shop' | 'forge', state: GameState): void {
     this.tab = tab;
     this.isOpen = true;
     this.lastState = state;
@@ -110,7 +230,7 @@ export class InventoryModal {
     this.render(state);
   }
 
-  public toggle(tab: 'inventory' | 'shop', state: GameState): void {
+  public toggle(tab: 'inventory' | 'shop' | 'forge', state: GameState): void {
     if (this.isOpen && this.tab === tab) {
       this.close();
     } else {
@@ -143,6 +263,8 @@ export class InventoryModal {
       ? [
           Math.floor(player.money),
           Math.ceil(player.hp),
+          player.primaryVocation ?? '',
+          player.secondaryVocation ?? '',
           player.stats.strength,
           player.stats.agility,
           player.stats.vitality,
@@ -161,6 +283,8 @@ export class InventoryModal {
       ? [
           ally.name,
           Math.floor(ally.money),
+          ally.primaryVocation ?? '',
+          ally.secondaryVocation ?? '',
           encodeEquipped(ally.equipped),
           encodeItems(ally.inventory),
         ].join(';')
@@ -177,6 +301,7 @@ export class InventoryModal {
     this.lastSignature = this.computeSignature(state);
     this.invTabBtn.className = `iz-btn ${this.tab === 'inventory' ? 'iz-btn--yellow' : ''}`;
     this.shopTabBtn.className = `iz-btn ${this.tab === 'shop' ? 'iz-btn--yellow' : ''}`;
+    this.forgeTabBtn.className = `iz-btn ${this.tab === 'forge' ? 'iz-btn--purple' : ''}`;
 
     this.body.replaceChildren();
     const player = state.survivors.find((s) => !s.isBot);
@@ -185,8 +310,10 @@ export class InventoryModal {
 
     if (this.tab === 'inventory') {
       this.body.appendChild(this.buildInventoryView(player, ally));
-    } else {
+    } else if (this.tab === 'shop') {
       this.body.appendChild(this.buildShopView(state, player));
+    } else {
+      this.body.appendChild(this.buildForgeView(player));
     }
 
     const newLists = this.body.querySelectorAll<HTMLElement>('.iz-item-list');
@@ -195,6 +322,31 @@ export class InventoryModal {
         el.scrollTop = savedScrolls[idx];
       }
     });
+  }
+
+  private buildVocationBadges(owner: SurvivorState): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'iz-vocation-strip';
+
+    const prim = document.createElement('span');
+    prim.className = `iz-voc-badge ${owner.primaryVocation ? 'iz-voc-badge--primary' : ''}`;
+    prim.textContent = owner.primaryVocation
+      ? `Primária: ${VOCATION_LABELS[owner.primaryVocation]} (Nv.5)`
+      : 'Primária: Livre';
+
+    const sec = document.createElement('span');
+    sec.className = `iz-voc-badge ${owner.secondaryVocation ? 'iz-voc-badge--secondary' : ''}`;
+    sec.textContent = owner.secondaryVocation
+      ? `Secundária: ${VOCATION_LABELS[owner.secondaryVocation]} (Nv.2)`
+      : 'Secundária: Livre';
+
+    const cap = owner.maxInventorySlots || MAX_INVENTORY_SLOTS;
+    const bag = document.createElement('span');
+    bag.className = `iz-voc-badge ${owner.inventory.length >= cap ? 'iz-voc-badge--full' : ''}`;
+    bag.textContent = `Mochila ${owner.inventory.length}/${cap}`;
+
+    wrap.append(prim, sec, bag);
+    return wrap;
   }
 
   private buildInventoryView(
@@ -229,6 +381,8 @@ export class InventoryModal {
     h3.textContent = `${titleText} ($${Math.floor(owner.money)})`;
     card.appendChild(h3);
 
+    card.appendChild(this.buildVocationBadges(owner));
+
     const list = document.createElement('div');
     list.className = 'iz-item-list';
 
@@ -262,6 +416,7 @@ export class InventoryModal {
 
     const name = document.createElement('span');
     name.className = 'iz-item-name';
+    name.style.color = ORE_COLORS[item.rarity] ?? '#e6edf3';
     name.textContent = `${item.name}${item.quantity > 1 ? ` ×${item.quantity}` : ''}`;
 
     const desc = document.createElement('span');
@@ -273,7 +428,19 @@ export class InventoryModal {
     const actions = document.createElement('div');
     actions.className = 'iz-item-actions';
 
-    if (
+    if (item.category === 'consumable') {
+      const useBtn = document.createElement('button');
+      useBtn.className = 'iz-btn iz-btn--emerald';
+      useBtn.textContent = 'Usar';
+      useBtn.addEventListener('click', () => {
+        if (this.callbacks.onUseConsumable) {
+          this.callbacks.onUseConsumable(item.uid);
+        } else {
+          this.callbacks.onEquipOrUse(owner.id, item.uid);
+        }
+      });
+      actions.appendChild(useBtn);
+    } else if (
       item.category === 'book' ||
       item.category === 'weapon' ||
       item.category === 'cloak' ||
@@ -380,5 +547,79 @@ export class InventoryModal {
 
     grid.append(statsCard, abCard);
     return grid;
+  }
+
+  private buildForgeView(player: SurvivorState): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'iz-card';
+
+    const h3 = document.createElement('h3');
+    h3.textContent = `Forja & Bancada Tática • Saldo: $${Math.floor(player.money)}`;
+    card.appendChild(h3);
+    card.appendChild(this.buildVocationBadges(player));
+
+    const recipes =
+      this.callbacks.recipes && this.callbacks.recipes.length > 0
+        ? this.callbacks.recipes
+        : FALLBACK_CRAFTING_RECIPES;
+
+    const grid = document.createElement('div');
+    grid.className = 'iz-forge-grid';
+
+    for (const recipe of recipes) {
+      const hasMoney = player.money >= recipe.moneyCost;
+      const hasAllIngredients = recipe.ingredients.every(
+        (ing) => countItemInInventory(player, ing.itemId) >= ing.quantity,
+      );
+      const needsWeapon = Boolean(recipe.upgradesEquippedWeapon && !player.equipped.weapon);
+      const canCraft = hasMoney && hasAllIngredients && !needsWeapon;
+
+      const tile = document.createElement('div');
+      tile.className = 'iz-forge-card';
+      tile.style.borderLeftColor = ORE_COLORS[recipe.resultRarity] ?? '#7c5cbf';
+
+      const top = document.createElement('div');
+      top.className = 'iz-forge-card__top';
+
+      const name = document.createElement('span');
+      name.className = 'iz-forge-card__name';
+      name.style.color = ORE_COLORS[recipe.resultRarity] ?? '#e6edf3';
+      name.textContent = recipe.name;
+
+      const costPill = document.createElement('span');
+      costPill.className = `iz-forge-cost ${hasMoney ? '' : 'iz-forge-cost--miss'}`;
+      costPill.textContent = `$${recipe.moneyCost}`;
+      top.append(name, costPill);
+
+      const desc = document.createElement('div');
+      desc.className = 'iz-item-desc';
+      desc.textContent = recipe.description;
+
+      const ings = document.createElement('div');
+      ings.className = 'iz-forge-ings';
+      for (const ing of recipe.ingredients) {
+        const have = countItemInInventory(player, ing.itemId);
+        const chip = document.createElement('span');
+        chip.className = `iz-ing-chip ${have >= ing.quantity ? 'iz-ing-chip--ok' : 'iz-ing-chip--miss'}`;
+        const label = ITEM_SHORT_LABELS[ing.itemId] ?? ing.itemId;
+        chip.textContent = `${label} ${have}/${ing.quantity}`;
+        ings.appendChild(chip);
+      }
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'iz-btn iz-btn--purple';
+      btn.textContent = needsWeapon ? 'Equipe uma arma' : 'Forjar';
+      btn.disabled = !canCraft || !this.callbacks.onCraftRecipe;
+      btn.addEventListener('click', () => {
+        this.callbacks.onCraftRecipe?.(recipe.id);
+      });
+
+      tile.append(top, desc, ings, btn);
+      grid.appendChild(tile);
+    }
+
+    card.appendChild(grid);
+    return card;
   }
 }
