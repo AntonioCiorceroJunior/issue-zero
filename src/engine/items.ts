@@ -167,38 +167,41 @@ function addFloatingEvent(
 }
 
 export function syncEmergentAbilities(survivor: SurvivorState): void {
-  if (survivor.studiedBooks.includes('livro_fisica_1')) {
-    const ab = survivor.abilities.black_hole;
-    if (!ab.unlocked) {
-      ab.unlocked = true;
+  const hasPhysicsBook = survivor.studiedBooks.includes('livro_fisica_1');
+  const bh = survivor.abilities.black_hole;
+  bh.unlocked = hasPhysicsBook;
+  if (hasPhysicsBook) {
+    bh.level = Math.max(1, bh.level);
+  }
+
+  const hasEngBook = survivor.studiedBooks.includes('manual_engenharia_1');
+  for (const key of ['deploy_turret', 'deploy_extractor'] as const) {
+    const ab = survivor.abilities[key];
+    ab.unlocked = hasEngBook;
+    if (hasEngBook) {
       ab.level = Math.max(1, ab.level);
     }
   }
 
-  if (survivor.studiedBooks.includes('manual_engenharia_1')) {
-    for (const key of ['magnetic_boots', 'deploy_turret', 'deploy_extractor'] as const) {
-      const ab = survivor.abilities[key];
-      if (!ab.unlocked) {
-        ab.unlocked = true;
-        ab.level = Math.max(1, ab.level);
-      }
-    }
-  }
-
-  if (survivor.equipped.boots?.id === 'bota_magnetica') {
-    const ab = survivor.abilities.magnetic_boots;
-    ab.unlocked = true;
-    ab.level = Math.max(ab.level, survivor.equipped.boots.level, 1);
+  const hasMagBootsItem = survivor.equipped.boots?.id === 'bota_magnetica';
+  const boots = survivor.abilities.magnetic_boots;
+  boots.unlocked = hasEngBook || hasMagBootsItem;
+  if (boots.unlocked) {
+    boots.level = Math.max(
+      boots.level,
+      hasMagBootsItem ? survivor.equipped.boots!.level : 0,
+      1,
+    );
+  } else {
+    boots.active = false;
   }
 
   const hasCloak = survivor.equipped.cloak?.id === 'capa_mago';
   const hasRing = survivor.equipped.ring?.id === 'anel_magia';
-  if (hasCloak && hasRing) {
-    const ab = survivor.abilities.druid_heal_thorns;
-    if (!ab.unlocked) {
-      ab.unlocked = true;
-      ab.level = Math.max(1, ab.level);
-    }
+  const druid = survivor.abilities.druid_heal_thorns;
+  druid.unlocked = hasCloak && hasRing;
+  if (druid.unlocked) {
+    druid.level = Math.max(1, druid.level);
   }
 }
 
@@ -305,6 +308,8 @@ export function transferItem(
 
   if (!item) return state;
   to.inventory.push(item);
+  syncEmergentAbilities(from);
+  syncEmergentAbilities(to);
 
   addFloatingEvent(
     state,
