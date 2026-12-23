@@ -11,6 +11,51 @@ O jogo conta desde o **Degrau 1** com duas frentes de IA integrada (100% sem voz
 - **Servidor / Multiplayer:** Node.js + WebSocket (arquitetura autoritativa)
 - **Distribuição:** Web + empacotável para PC / Steam
 
+## Degrau 1 — Vertical Slice Jogável (*Edição #1: Bairro Residencial*)
+
+### Comandos
+
+```bash
+npm install
+npm run dev          # abre em http://localhost:5173
+npm run typecheck
+npm test
+npm run check:assets
+npm run build
+```
+
+### Controles
+
+| Tecla / Ação | Função |
+| --- | --- |
+| `WASD` / Setas | Mover |
+| Mouse + Clique esquerdo | Mirar / atacar |
+| `E` | Coletar loot / minerar |
+| `1` | Buraco Negro |
+| `2` | Bota Magnética (toggle) |
+| `3` | Cura / Espinhos |
+| `4` / `Shift+4` | Torreta / Extrator |
+| `I` / `Tab` | Inventário & troca em tempo real com o Parceiro de Campo |
+| `B` | Loja / Upgrades |
+| `N` | Iniciar Noite |
+| `M` | Mudo SFX |
+
+### Módulos Entregues
+
+- `src/engine/` — Loop de simulação, física, combate, sinergias, loot, economia e progressão do Degrau 1.
+- `src/ai/` — Diretor de Apocalipse (tático local/determinístico) e Editor-Chefe de HQ (com fallback offline determinístico, 100% sem voz/TTS).
+- `src/render/` — Renderização isométrica 2.5D com estética HQ.
+- `src/audio/` — SFX sintéticos não-vocais com controle de mudo (`M`).
+- `src/ui/` — HUD, inventário/troca com o Parceiro de Campo, loja de upgrades e Capa de HQ dinâmica.
+- `tests/` — Suíte de testes automatizados em Vitest.
+
+### Validação
+
+- `npm run typecheck` — OK
+- `npm test` — `21/21` testes Vitest passando
+- `npm run check:assets` — OK
+- `npm run build` (`vite build`) — OK (`dist/assets/index-B-3S2o5m.js`, `110.77 kB`)
+
 ## Empresa de Agentes & Governança
 
 O projeto é coordenado pelo **Victor** (**Núcleo 0**) com squads especializados e comunicação livre entre si, trabalhando em worktrees isolados:

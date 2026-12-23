@@ -162,7 +162,10 @@ function bootstrap(): void {
   });
 
   const invModal = new InventoryModal({
-    getUpgradeCost: (s, survivorId, target) => getUpgradeCost(s, survivorId, target),
+    getUpgradeCost: (s, survivorId, target) => {
+      const survivor = s.survivors.find((sv) => sv.id === survivorId);
+      return survivor ? getUpgradeCost(survivor, target) : 0;
+    },
     onEquipOrUse: (survivorId, itemUid) => {
       sfx.playLootPickup();
       applyImmediate({ type: 'equipOrUseItem', survivorId, itemUid });
