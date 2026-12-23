@@ -1,0 +1,433 @@
+import './ui/styles.css';
+import {
+  applyAction,
+  createInitialState,
+  getUpgradeCost,
+  isWorldPosInsideBuilding,
+  stepSimulation,
+} from './engine/index';
+import {
+  evaluateDirectorPlan,
+  generateComicCover,
+  generateOfflineComicCover,
+} from './ai/index';
+import type {
+  AbilityId,
+  BuildingDef,
+  FloatingEvent,
+  GameAction,
+  GameState,
+  IssueSummary,
+  PhaseType,
+  Vec2,
+} from './engine/types';
+import { SfxEngine } from './audio/sfx';
+import { ComicRenderer } from './render/comicRenderer';
+import { screenToWorld } from './render/iso';
+import { ComicCoverModal } from './ui/comicCoverModal';
+import { HudView } from './ui/hud';
+import { InventoryModal } from './ui/inventoryModal';
+
+function buildFallbackSummary(state: GameState): IssueSummary {
+  const survivorsSummary = state.survivors.map((s) => {
+    const entries = Object.entries(s.roleScore) as Array<
+      [keyof typeof s.roleScore, number]
+    >;
+    entries.sort((a, b) => b[1] - a[1]);
+    return {
+      id: s.id,
+      name: s.name,
+      isBot: s.isBot,
+      kills: state.metrics.killsBySurvivor[s.id] ?? 0,
+      damageDealt: state.metrics.damageDealtBySurvivor[s.id] ?? 0,
+      healingDone: state.metrics.healingDoneBySurvivor[s.id] ?? 0,
+      frontlineScore: s.roleScore.frontline,
+      roleScore: { ...s.roleScore },
+      topRole: entries[0]?.[0] ?? 'frontline',
+      moneyEarned: state.metrics.scoreEarnedThisIssue[s.id] ?? 0,
+      alive: s.alive,
+      buildTags: s.studiedBooks.slice(0, 3),
+    };
+  });
+  const mvp =
+    [...survivorsSummary].sort(
+      (a, b) =>
+        b.roleScore[b.topRole] - a.roleScore[a.topRole],
+    )[0] ?? survivorsSummary[0];
+
+  return {
+    editionNumber: state.editionNumber,
+    riskMultiplier: state.riskMultiplier,
+    mvpId: mvp?.id ?? 'player',
+    mvpName: mvp?.name ?? 'Sobrevivente',
+    mvpRole: mvp?.topRole ?? 'frontline',
+    mvpScore: mvp ? mvp.roleScore[mvp.topRole] : 0,
+    survivorsSummary,
+    friendlyPullIncidents: state.metrics.friendlyPullIncidents,
+    totalKills: state.metrics.totalKills,
+    oresMined: state.metrics.oresMined,
+    lootCollected: state.metrics.lootCollected,
+    extracted: state.phase === 'extracted',
+    directorThreatNote:
+      state.lastDirectorPlan?.dominantThreat ?? 'Horda residencial mista',
+  };
+}
+
+function bootstrap(): void {
+  const app = document.getElementById('app');
+  if (!app) {
+    throw new Error('Root element #app not found');
+  }
+
+  const root = document.createElement('div');
+  root.className = 'iz-root';
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'iz-canvas';
+  root.appendChild(canvas);
+
+  const sfx = new SfxEngine();
+  const renderer = new ComicRenderer(canvas);
+
+  let state: GameState = createInitialState('issue-zero-d1');
+  let prevPhase: PhaseType = state.phase;
+  const seenEventIds = new Set<string>();
+  const pendingActions: GameAction[] = [];
+
+  const keys = new Set<string>();
+  let mouseScreen: Vec2 = { x: window.innerWidth * 0.5, y: window.innerHeight * 0.5 };
+  let mouseDown = false;
+  let interactQueued = false;
+  let coverRequestToken = 0;
+
+  const getPlayer = () =>
+    state.survivors.find((s) => !s.isBot) ?? state.survivors[0];
+
+  const getAimWorld = (): Vec2 => {
+    const vp = renderer.getViewport();
+    return screenToWorld(mouseScreen, renderer.getCamera(), vp.width, vp.height, vp.zoom);
+  };
+
+  const queueAction = (action: GameAction) => {
+    sfx.unlock();
+    pendingActions.push(action);
+  };
+
+  const applyImmediate = (action: GameAction) => {
+    sfx.unlock();
+    state = applyAction(state, action);
+    invModal.refresh(state);
+  };
+
+  const triggerAbility = (ability: AbilityId) => {
+    const player = getPlayer();
+    if (!player) return;
+    if (ability === 'magnetic_boots') {
+      const nextActive = !player.abilities.magnetic_boots.active;
+      sfx.playMagneticBootToggle(nextActive);
+    } else if (ability === 'black_hole') {
+      sfx.playBlackHolePulse();
+      renderer.addShake(7);
+    } else if (ability === 'druid_heal_thorns') {
+      sfx.playHealThorns();
+    }
+    queueAction({
+      type: 'useAbility',
+      survivorId: player.id,
+      ability,
+      targetWorld: getAimWorld(),
+    });
+  };
+
+  const hud = new HudView({
+    onStartNight: () => {
+      sfx.unlock();
+      state.lastDirectorPlan = evaluateDirectorPlan(state);
+      sfx.playAlert();
+      queueAction({ type: 'startNight' });
+    },
+    onToggleMute: () => {
+      sfx.unlock();
+      sfx.setMuted(!sfx.isMuted());
+    },
+    onUseAbility: triggerAbility,
+    onOpenInventory: () => {
+      sfx.unlock();
+      invModal.toggle('inventory', state);
+    },
+    onOpenShop: () => {
+      sfx.unlock();
+      invModal.toggle('shop', state);
+    },
+  });
+
+  const invModal = new InventoryModal({
+    getUpgradeCost: (s, survivorId, target) => getUpgradeCost(s, survivorId, target),
+    onEquipOrUse: (survivorId, itemUid) => {
+      sfx.playLootPickup();
+      applyImmediate({ type: 'equipOrUseItem', survivorId, itemUid });
+    },
+    onTransfer: (fromId, toId, itemUid) => {
+      sfx.playPageFlip();
+      applyImmediate({ type: 'transferItem', fromId, toId, itemUid });
+    },
+    onBuyUpgrade: (survivorId, target) => {
+      sfx.playLootPickup();
+      applyImmediate({ type: 'buyUpgrade', survivorId, target });
+    },
+  });
+
+  const coverModal = new ComicCoverModal({
+    onExtract: () => {
+      sfx.playPageFlip();
+      coverModal.hide();
+      applyImmediate({ type: 'chooseExtract' });
+    },
+    onNextPage: (multiplier) => {
+      sfx.playPageFlip();
+      coverModal.hide();
+      applyImmediate({ type: 'chooseNextPage', multiplier });
+    },
+    onRestart: () => {
+      sfx.playPageFlip();
+      coverModal.hide();
+      seenEventIds.clear();
+      pendingActions.length = 0;
+      applyImmediate({ type: 'restart' });
+    },
+  });
+
+  root.append(hud.element, invModal.element, coverModal.element);
+  app.replaceChildren(root);
+
+  const handleEventSfx = (ev: FloatingEvent) => {
+    if (seenEventIds.has(ev.id)) return;
+    seenEventIds.add(ev.id);
+
+    const upper = ev.text.toUpperCase();
+    if (ev.kind === 'heal' || upper.includes('HEAL') || upper.includes('CURA')) {
+      sfx.playHealThorns();
+    } else if (ev.kind === 'loot' || ev.kind === 'levelup') {
+      sfx.playLootPickup();
+    } else if (ev.kind === 'black_hole_friendly_pull' || upper.includes('PULL')) {
+      sfx.playBlackHolePulse();
+      renderer.addShake(5);
+    } else if (upper.includes('CLANG') || upper.includes('MIN')) {
+      sfx.playMineHit();
+    } else if (upper.includes('SLASH')) {
+      sfx.playSwordSlash();
+    } else if (upper.includes('BOOM') || upper.includes('POW')) {
+      sfx.playGunshot();
+      renderer.addShake(4);
+    } else if (ev.kind === 'damage') {
+      sfx.playZombieHit();
+    } else if (ev.kind === 'transfer') {
+      sfx.playPageFlip();
+    }
+  };
+
+  const openCoverForCurrentPhase = () => {
+    const summary = state.lastIssueSummary ?? buildFallbackSummary(state);
+    const offlineCover = generateOfflineComicCover(summary);
+    coverModal.show(state, summary, offlineCover);
+
+    const token = ++coverRequestToken;
+    void Promise.resolve(generateComicCover(summary))
+      .then((asyncCover) => {
+        if (token !== coverRequestToken) return;
+        if (
+          state.phase === 'intermission' ||
+          state.phase === 'extracted' ||
+          state.phase === 'gameover'
+        ) {
+          coverModal.show(state, summary, asyncCover);
+        }
+      })
+      .catch(() => {
+        // Keep offline deterministic cover on any async failure.
+      });
+  };
+
+  // ===== Input Listeners =====
+  window.addEventListener('resize', () => renderer.resize());
+
+  window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+
+  canvas.addEventListener('mousemove', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    mouseScreen = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  });
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 0) {
+      sfx.unlock();
+      mouseDown = true;
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mouseDown = false;
+  });
+
+  window.addEventListener('keydown', (e) => {
+    sfx.unlock();
+    const k = e.key.toLowerCase();
+
+    if (k === 'tab') {
+      e.preventDefault();
+      invModal.toggle('inventory', state);
+      return;
+    }
+    if (k === 'escape') {
+      invModal.close();
+      return;
+    }
+    if (k === 'i') {
+      invModal.toggle('inventory', state);
+      return;
+    }
+    if (k === 'b') {
+      invModal.toggle('shop', state);
+      return;
+    }
+    if (k === 'm') {
+      sfx.setMuted(!sfx.isMuted());
+      return;
+    }
+    if (k === 'n' && state.phase === 'day') {
+      state.lastDirectorPlan = evaluateDirectorPlan(state);
+      sfx.playAlert();
+      queueAction({ type: 'startNight' });
+      return;
+    }
+    if (k === 'e') {
+      interactQueued = true;
+    }
+    if (k === '1') {
+      triggerAbility('black_hole');
+      return;
+    }
+    if (k === '2') {
+      triggerAbility('magnetic_boots');
+      return;
+    }
+    if (k === '3') {
+      triggerAbility('druid_heal_thorns');
+      return;
+    }
+    if (k === '4') {
+      triggerAbility(e.shiftKey ? 'deploy_extractor' : 'deploy_turret');
+      return;
+    }
+
+    keys.add(k);
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keys.delete(e.key.toLowerCase());
+  });
+
+  // ===== Main Loop =====
+  let lastTime = performance.now();
+
+  const frame = (now: number) => {
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+    lastTime = now;
+
+    const modalBlocking = invModal.open;
+    const isPlaying = state.phase === 'day' || state.phase === 'night';
+
+    let mx = 0;
+    let my = 0;
+    if (isPlaying && !modalBlocking) {
+      if (keys.has('w') || keys.has('arrowup')) {
+        mx -= 1;
+        my -= 1;
+      }
+      if (keys.has('s') || keys.has('arrowdown')) {
+        mx += 1;
+        my += 1;
+      }
+      if (keys.has('a') || keys.has('arrowleft')) {
+        mx -= 1;
+        my += 1;
+      }
+      if (keys.has('d') || keys.has('arrowright')) {
+        mx += 1;
+        my -= 1;
+      }
+    }
+
+    const mlen = Math.hypot(mx, my);
+    const move: Vec2 = mlen > 0 ? { x: mx / mlen, y: my / mlen } : { x: 0, y: 0 };
+
+    const actionsToSend = pendingActions.splice(0, pendingActions.length);
+    const aimWorld = getAimWorld();
+
+    state = stepSimulation(
+      state,
+      {
+        move,
+        aimWorld,
+        primaryAttack: isPlaying && !modalBlocking && mouseDown,
+        interact: isPlaying && !modalBlocking && interactQueued,
+        actions: actionsToSend,
+      },
+      dt,
+    );
+    interactQueued = false;
+
+    for (const ev of state.events) {
+      handleEventSfx(ev);
+    }
+
+    if (state.phase !== prevPhase) {
+      if (
+        state.phase === 'intermission' ||
+        state.phase === 'extracted' ||
+        state.phase === 'gameover'
+      ) {
+        invModal.close();
+        sfx.playPageFlip();
+        openCoverForCurrentPhase();
+      } else {
+        coverModal.hide();
+        if (state.phase === 'night') {
+          sfx.playAlert();
+        }
+      }
+      prevPhase = state.phase;
+    }
+
+    renderer.render(state, dt, {
+      aimWorld,
+      showAimReticle: isPlaying && !modalBlocking,
+      isPosInsideBuilding: (pos: Vec2, building: BuildingDef) => {
+        const hit = isWorldPosInsideBuilding(state.map, pos) as unknown;
+        if (!hit) return false;
+        if (typeof hit === 'string') return hit === building.id;
+        if (typeof hit === 'object' && hit !== null && 'id' in hit) {
+          return (hit as BuildingDef).id === building.id;
+        }
+        const ts = state.map.tileSize;
+        return (
+          pos.x >= building.bounds.x * ts &&
+          pos.x <= (building.bounds.x + building.bounds.w) * ts &&
+          pos.y >= building.bounds.y * ts &&
+          pos.y <= (building.bounds.y + building.bounds.h) * ts
+        );
+      },
+    });
+
+    hud.update(state, sfx.isMuted());
+    if (invModal.open) {
+      invModal.refresh(state);
+    }
+
+    requestAnimationFrame(frame);
+  };
+
+  requestAnimationFrame(frame);
+}
+
+bootstrap();
