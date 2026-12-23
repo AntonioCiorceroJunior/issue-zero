@@ -87,10 +87,15 @@ export class SfxEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private muted = false;
+  private volume = 1;
   private buffers = new Map<SoundCueId, AudioBuffer>();
   private loading = new Map<SoundCueId, Promise<AudioBuffer | null>>();
   private lastPlayedMs = new Map<SoundCueId, number>();
   private preloaded = false;
+
+  private getEffectiveMasterGain(): number {
+    return this.muted ? 0 : MASTER_GAIN * this.volume;
+  }
 
   public unlock(): void {
     if (typeof window === 'undefined') return;
@@ -104,7 +109,7 @@ export class SfxEngine {
       try {
         this.ctx = new AudioCtx();
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = this.muted ? 0 : MASTER_GAIN;
+        this.masterGain.gain.value = this.getEffectiveMasterGain();
         this.masterGain.connect(this.ctx.destination);
       } catch {
         this.ctx = null;
@@ -124,11 +129,25 @@ export class SfxEngine {
     }
   }
 
+  public setVolume(volume: number): void {
+    this.volume = Number.isFinite(volume) ? Math.max(0, Math.min(1, volume)) : 0;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(
+        this.getEffectiveMasterGain(),
+        this.ctx.currentTime,
+      );
+    }
+  }
+
+  public getVolume(): number {
+    return this.volume;
+  }
+
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setValueAtTime(
-        muted ? 0 : MASTER_GAIN,
+        this.getEffectiveMasterGain(),
         this.ctx.currentTime,
       );
     }

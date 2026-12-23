@@ -23,3 +23,5 @@ public/assets/sfx/mine_hit.ogg,sfx,https://kenney.nl/assets/impact-sounds,CC0-1.
 public/assets/sfx/loot_pickup.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,handleCoins.ogg - non-vocal real SFX
 public/assets/sfx/page_flip.ogg,sfx,https://kenney.nl/assets/rpg-audio,CC0-1.0,Kenney.nl,2026-12-23,bookFlip2.ogg - non-vocal real SFX
 public/assets/sfx/alert.ogg,sfx,https://kenney.nl/assets/impact-sounds,CC0-1.0,Kenney.nl,2026-12-23,impactBell_heavy_001.ogg - non-vocal real SFX
+public/assets/music/theme_day.mp3,music,https://opengameart.org/content/dark-forest-theme,CC0-1.0,josepharaoh99,2026-12-23,GameMusic_ForestTheme_24_0.mp3 - non-vocal instrumental dark acoustic guitar and strings (Menu/Day)
+public/assets/music/theme_night.ogg,music,https://opengameart.org/content/post-apocalyptic-morning-afternoon-and-night,CC0-1.0,2DPIXX,2026-12-23,post-apocalyptic_night_bpm80.ogg - non-vocal instrumental loopable post-apocalyptic survival night theme
