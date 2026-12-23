@@ -439,6 +439,9 @@ function applyActionInPlace(state: GameState, action: GameAction): GameState {
         state.extractors = [];
         state.phase = 'day';
         state.phaseTimer = DAY_DURATION;
+        state.lastDirectorPlan = null;
+        state.nightSpawnRemaining = 0;
+        state.nightSpawnTimer = 0;
         state.baseHp = Math.min(state.baseMaxHp, state.baseHp + 90);
         for (let i = 0; i < state.survivors.length; i++) {
           const s = state.survivors[i];
@@ -449,6 +452,10 @@ function applyActionInPlace(state: GameState, action: GameAction): GameState {
             y: state.map.basePos.y + 18,
           };
           s.vel = { x: 0, y: 0 };
+          for (const key of Object.keys(s.abilities) as AbilityId[]) {
+            s.abilities[key].cooldown = 0;
+            s.abilities[key].active = false;
+          }
           s.roleScore = { frontline: 0, meleeDps: 0, rangedDps: 0, healCc: 0 };
           state.metrics.damageDealtBySurvivor[s.id] = 0;
           state.metrics.healingDoneBySurvivor[s.id] = 0;
@@ -811,8 +818,8 @@ export function stepSimulation(
           SURVIVOR_RADIUS,
         );
         if (s.id !== bh.ownerId) {
-          state.metrics.friendlyPullIncidents += 1;
           if (state.tick % 30 === 0) {
+            state.metrics.friendlyPullIncidents += 1;
             pushEvent(
               state,
               'black_hole_friendly_pull',
@@ -1026,6 +1033,7 @@ export function stepSimulation(
   if (allDead || state.baseHp <= 0) {
     state.phase = 'gameover';
     state.gameOverReason = state.baseHp <= 0 ? 'A base foi destruída!' : 'Todos os sobreviventes caíram!';
+    state.lastIssueSummary = buildIssueSummary(state, false);
     return state;
   }
 

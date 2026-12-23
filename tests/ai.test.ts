@@ -184,6 +184,49 @@ describe('Diretor de Apocalipse (evaluateDirectorPlan)', () => {
     expect(sumComposition(comboPlan.composition)).toBeCloseTo(1, 3);
   });
 
+  it('E2E-05: does not trigger Black Hole + Magnetic Boots combo when skills are locked', () => {
+    const s1 = makeSurvivor({ id: 'p1', name: 'Alex', pos: { x: 200, y: 200 } });
+    const s2 = makeSurvivor({ id: 'b1', name: 'Bia', isBot: true, pos: { x: 240, y: 200 } });
+    // Even if bota_magnetica item is present without magnetic_boots unlocked, combo must not trigger
+    s2.equipped.boots = {
+      uid: 'uid_boots',
+      id: 'bota_magnetica',
+      name: 'Bota Magnética',
+      quantity: 1,
+      level: 1,
+      rarity: 'super_raro',
+      category: 'boots',
+      description: '',
+    };
+
+    const lockedState = makeBaseState({
+      survivors: [s1, s2],
+      metrics: {
+        ...makeBaseState().metrics,
+        blackHoleCasts: 1,
+        bootAnchorsSaved: 0,
+      },
+    });
+    const plan = evaluateDirectorPlan(lockedState);
+    expect(plan.alertText).not.toMatch(/Combo Buraco Negro \+ Bota Magnética/i);
+    expect(plan.dominantThreat).not.toMatch(/Ancorado/i);
+
+    // Also must not trigger when only dead survivors have the abilities unlocked
+    s1.alive = false;
+    s1.abilities.black_hole.unlocked = true;
+    s2.abilities.magnetic_boots.unlocked = true;
+    const deadComboState = makeBaseState({
+      survivors: [s1, s2],
+      metrics: {
+        ...makeBaseState().metrics,
+        blackHoleCasts: 0,
+        bootAnchorsSaved: 0,
+      },
+    });
+    const deadPlan = evaluateDirectorPlan(deadComboState);
+    expect(deadPlan.alertText).not.toMatch(/Combo Buraco Negro \+ Bota Magnética/i);
+  });
+
   it('boosts runner when alive survivors are split far apart', () => {
     const baseline = evaluateDirectorPlan(makeBaseState());
 

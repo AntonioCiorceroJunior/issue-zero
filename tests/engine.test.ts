@@ -300,3 +300,110 @@ describe('engine purity (zero DOM / Canvas / WebAudio)', () => {
     expect(violations).toEqual([]);
   });
 });
+
+describe('regression tests (BUG-03, BUG-04, BUG-10, BUG-12)', () => {
+  it('BUG-03: rate-limits friendlyPullIncidents to once every 30 ticks', () => {
+    let state = createInitialState('bug03-test', 1);
+    const ally = state.survivors[1];
+    state.blackHoles.push({
+      id: 'bh_reg',
+      ownerId: 'player',
+      pos: { x: ally.pos.x + 60, y: ally.pos.y },
+      level: 1,
+      radius: 200,
+      pullStrength: 80,
+      damagePerSec: 0,
+      ttl: 10,
+      maxTtl: 10,
+    });
+
+    for (let i = 0; i < 120; i++) {
+      state = stepSimulation(state, IDLE_INPUT, 0.016);
+    }
+
+    expect(state.metrics.friendlyPullIncidents).toBeGreaterThanOrEqual(1);
+    expect(state.metrics.friendlyPullIncidents).toBeLessThanOrEqual(4);
+  });
+
+  it('BUG-04: chooseNextPage resets lastDirectorPlan, night spawn timers, and ability cooldowns/active flags', () => {
+    let state = createInitialState('bug04-test', 1);
+    state = applyAction(state, { type: 'startNight' });
+    state.phase = 'intermission';
+    state.nightSpawnRemaining = 5;
+    state.nightSpawnTimer = 1.7;
+    state.survivors[0].abilities.magnetic_boots.unlocked = true;
+    state.survivors[0].abilities.magnetic_boots.level = 1;
+    state.survivors[0].abilities.magnetic_boots.cooldown = 9;
+    state.survivors[0].abilities.magnetic_boots.active = true;
+    state.survivors[1].abilities.black_hole.unlocked = true;
+    state.survivors[1].abilities.black_hole.level = 1;
+    state.survivors[1].abilities.black_hole.cooldown = 7;
+
+    state = applyAction(state, { type: 'chooseNextPage', multiplier: 2 });
+
+    expect(state.lastDirectorPlan).toBeNull();
+    expect(state.nightSpawnRemaining).toBe(0);
+    expect(state.nightSpawnTimer).toBe(0);
+    for (const s of state.survivors) {
+      for (const ab of Object.values(s.abilities)) {
+        expect(ab.cooldown).toBe(0);
+        expect(ab.active).toBe(false);
+      }
+    }
+  });
+
+  it('BUG-10: transferring equipment re-syncs unlocks on both survivors without duplicating abilities', () => {
+    let state = createInitialState('bug10-test', 1);
+    const player = state.survivors[0];
+    player.inventory.push(
+      createItem('capa_mago', 'uid_cloak'),
+      createItem('anel_magia', 'uid_ring'),
+      createItem('bota_magnetica', 'uid_boots'),
+    );
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_cloak' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_ring' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_boots' });
+    state.survivors[0].abilities.magnetic_boots.active = true;
+
+    expect(state.survivors[0].abilities.druid_heal_thorns.unlocked).toBe(true);
+    expect(state.survivors[0].abilities.magnetic_boots.unlocked).toBe(true);
+
+    // Transfer cloak and boots from player to ally
+    state = applyAction(state, {
+      type: 'transferItem',
+      fromId: 'player',
+      toId: 'ally',
+      itemUid: 'uid_cloak',
+    });
+    state = applyAction(state, {
+      type: 'transferItem',
+      fromId: 'player',
+      toId: 'ally',
+      itemUid: 'uid_boots',
+    });
+
+    expect(state.survivors[0].abilities.druid_heal_thorns.unlocked).toBe(false);
+    expect(state.survivors[0].abilities.magnetic_boots.unlocked).toBe(false);
+    expect(state.survivors[0].abilities.magnetic_boots.active).toBe(false);
+
+    // Re-equipping on ally unlocks for ally while preserving level >= 1
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'ally', itemUid: 'uid_boots' });
+    expect(state.survivors[1].abilities.magnetic_boots.unlocked).toBe(true);
+    expect(state.survivors[1].abilities.magnetic_boots.level).toBeGreaterThanOrEqual(1);
+    expect(state.survivors[0].abilities.magnetic_boots.unlocked).toBe(false);
+  });
+
+  it('BUG-12: entering gameover populates lastIssueSummary with extracted=false', () => {
+    let state = createInitialState('bug12-test', 1);
+    state.baseHp = 0;
+    state.survivors[0].roleScore.rangedDps = 95;
+
+    state = stepSimulation(state, IDLE_INPUT, 0.016);
+
+    expect(state.phase).toBe('gameover');
+    expect(state.lastIssueSummary).not.toBeNull();
+    expect(state.lastIssueSummary?.extracted).toBe(false);
+    expect(state.lastIssueSummary?.mvpId).toBe('player');
+  });
+});

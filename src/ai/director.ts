@@ -104,17 +104,16 @@ export function evaluateDirectorPlan(state: GameState): DirectorPlan {
   const hash = hashSeed(`${state.seed}:${edition}:${risk}`);
 
   const survivors = state.survivors;
-  const hasBlackHole =
-    state.metrics.blackHoleCasts > 0 ||
-    survivors.some((s) => s.abilities.black_hole.unlocked);
-  const hasMagneticBoots =
-    state.metrics.bootAnchorsSaved > 0 ||
-    survivors.some(
-      (s) =>
-        s.abilities.magnetic_boots.unlocked ||
-        s.equipped.boots?.id === 'bota_magnetica',
-    );
-  const blackHoleBootCombo = hasBlackHole && hasMagneticBoots;
+  const aliveSurvivors = survivors.filter((s) => s.alive);
+  const hasBlackHoleUnlocked = aliveSurvivors.some((s) => s.abilities.black_hole.unlocked);
+  const hasMagneticBootsUnlocked = aliveSurvivors.some(
+    (s) => s.abilities.magnetic_boots.unlocked,
+  );
+  const hasBlackHole = state.metrics.blackHoleCasts > 0 || hasBlackHoleUnlocked;
+  const hasObservedCombo =
+    state.metrics.blackHoleCasts > 0 && state.metrics.bootAnchorsSaved > 0;
+  const blackHoleBootCombo =
+    (hasBlackHoleUnlocked && hasMagneticBootsUnlocked) || hasObservedCombo;
 
   const hasTurretBuild =
     state.turrets.length > 0 ||
