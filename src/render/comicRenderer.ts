@@ -21,18 +21,23 @@ import { ISO_DEFAULT_ZOOM, isoDepth, tileDiamond, worldToScreen } from './iso';
 import {
   AtmosphericLighting,
   type ExtraLight,
+  type HeadlightSpec,
   type MuzzleFlashLight,
 } from './lighting';
 import { drawOnomatopoeias } from './onomatopoeia';
 import {
   drawBaseProps,
+  drawBuildingCastShadow,
+  drawBuildingFacadeDetails,
   drawBushProp,
   drawCarProp,
   drawFenceProp,
   drawFurnitureProp,
   drawLampPost,
+  drawStreetDetail,
   drawTreeProp,
   generateWorldProps,
+  getCarHeadlightWorldParams,
   type WorldProps,
 } from './props';
 import {
@@ -43,6 +48,7 @@ import {
   SIDEWALK_FALLBACK_COLOR,
   createWorldTextures,
   drawAsphaltRoadStripe,
+  drawCrosswalkStripe,
   fillIsoDiamondTextured,
   fillIsoWallFaceTextured,
   getFloorStyleForBuilding,
@@ -54,6 +60,7 @@ import {
 export interface RenderOptions {
   aimWorld?: Vec2;
   showAimReticle?: boolean;
+  cinematicCamera?: Vec2;
   isPosInsideBuilding?: (pos: Vec2, building: BuildingDef) => boolean;
 }
 
@@ -335,14 +342,14 @@ export class ComicRenderer {
     const tileSize = state.map.tileSize;
     const isNight = state.phase === 'night';
 
-    // Smooth camera tracking
-    const targetCam = player ? player.pos : state.map.basePos;
+    // Smooth camera tracking (supports cinematicCamera override for live menu backdrop)
+    const targetCam = options.cinematicCamera ?? (player ? player.pos : state.map.basePos);
     if (!this.cameraInit) {
       this.camera.x = targetCam.x;
       this.camera.y = targetCam.y;
       this.cameraInit = true;
     } else {
-      const follow = Math.min(1, dt * 8.5);
+      const follow = options.cinematicCamera ? Math.min(1, dt * 2.2) : Math.min(1, dt * 8.5);
       this.camera.x += (targetCam.x - this.camera.x) * follow;
       this.camera.y += (targetCam.y - this.camera.y) * follow;
     }
@@ -385,8 +392,36 @@ export class ComicRenderer {
     ctx.save();
     ctx.translate(shakeX, shakeY);
 
-    // 2. Textured ground tiles (grass, sidewalks, asphalt + stripes, floors, base pad)
+    // 2. Textured ground tiles (grass, sidewalks, asphalt + stripes + crosswalks, floors, base pad)
     this.drawGroundTiles(state, props);
+
+    // 2b. Soft directional building cast shadows on the ground plane
+    for (const b of state.map.buildings) {
+      drawBuildingCastShadow(
+        ctx,
+        b,
+        tileSize,
+        this.camera,
+        viewW,
+        viewH,
+        this.zoom,
+      );
+    }
+
+    // 2c. Deterministic street dressing (manholes, puddles, tire marks, leaf piles, cones, barricades, trash cans, mailboxes)
+    for (const detail of props.streetDetails) {
+      if (!this.isVisibleOnScreen(detail.pos, 64)) continue;
+      drawStreetDetail(
+        ctx,
+        detail,
+        state.time,
+        isNight,
+        this.camera,
+        viewW,
+        viewH,
+        this.zoom,
+      );
+    }
 
     // 3. Tactical Base Nucleus ground demarcation
     this.drawBaseNucleus(state);
@@ -643,7 +678,22 @@ export class ComicRenderer {
     // 8. Real flat/gable Project Zomboid roofs with eaves & rooftop details
     this.drawBuildingRoofs(state);
 
-    // 9. Atmospheric lighting + dynamic flashlight cone
+    // 8b. Signature exterior facade storytelling details per building
+    for (const b of state.map.buildings) {
+      drawBuildingFacadeDetails(
+        ctx,
+        b,
+        tileSize,
+        isNight,
+        state.time,
+        this.camera,
+        viewW,
+        viewH,
+        this.zoom,
+      );
+    }
+
+    // 9. Atmospheric lighting + dynamic flashlight cone + car headlights
     const extraLights = this.collectExtraLights(state, props, playerPos);
     const activeFlashes: MuzzleFlashLight[] = this.muzzleFlashes.map((mf) => {
       const k = Math.max(0, mf.ttl / mf.maxTtl);
@@ -654,6 +704,10 @@ export class ComicRenderer {
         intensity: k * 0.92,
       };
     });
+    const headlights: HeadlightSpec[] = props.cars
+      .filter((c) => c.headlightsOn)
+      .map((c) => getCarHeadlightWorldParams(c))
+      .filter((h): h is NonNullable<typeof h> => h !== null);
 
     this.lighting.renderLighting(ctx, state, {
       camera: this.camera,
@@ -667,6 +721,7 @@ export class ComicRenderer {
       time: state.time,
       extraLights,
       muzzleFlashes: activeFlashes,
+      headlights,
       basePos: state.map.basePos,
     });
 
@@ -821,6 +876,34 @@ export class ComicRenderer {
             );
           } else if (isVertAvenue || isOuterRingV) {
             drawAsphaltRoadStripe(
+              ctx,
+              wx,
+              wy,
+              tileSize,
+              'v',
+              this.camera,
+              this.viewW,
+              this.viewH,
+              this.zoom,
+            );
+          }
+          // Zebra crosswalks on the 4 approaches bordering the central intersection (16..19 x 16..19)
+          const isCrosswalkH = (tx === 15 || tx === 20) && ty >= 16 && ty <= 19;
+          const isCrosswalkV = (ty === 15 || ty === 20) && tx >= 16 && tx <= 19;
+          if (isCrosswalkH) {
+            drawCrosswalkStripe(
+              ctx,
+              wx,
+              wy,
+              tileSize,
+              'h',
+              this.camera,
+              this.viewW,
+              this.viewH,
+              this.zoom,
+            );
+          } else if (isCrosswalkV) {
+            drawCrosswalkStripe(
               ctx,
               wx,
               wy,

@@ -1,5 +1,6 @@
 import './ui/styles.css';
 import {
+  CRAFTING_RECIPES,
   applyAction,
   createInitialState,
   getUpgradeCost,
@@ -14,18 +15,73 @@ import {
 import type {
   AbilityId,
   BuildingDef,
+  CraftingRecipeId,
   GameAction,
   GameState,
   IssueSummary,
   PhaseType,
   Vec2,
 } from './engine/types';
+import { MusicEngine } from './audio/music';
 import { SfxEngine } from './audio/sfx';
 import { ComicRenderer } from './render/comicRenderer';
 import { screenToWorld } from './render/iso';
+import { CharacterCreatorModal } from './ui/characterCreator';
 import { ComicCoverModal } from './ui/comicCoverModal';
 import { HudView } from './ui/hud';
+import { IntroModal } from './ui/introModal';
 import { InventoryModal } from './ui/inventoryModal';
+import { PauseModal } from './ui/pauseModal';
+import { StartMenuModal } from './ui/startMenu';
+
+type ScreenMode = 'menu' | 'creator' | 'intro' | 'playing' | 'paused';
+
+const SAVE_STORAGE_KEY = 'issue_zero_save_v1';
+
+function hasValidSave(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as Partial<GameState> | null;
+    return (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      Array.isArray(parsed.survivors) &&
+      parsed.survivors.length > 0 &&
+      typeof parsed.editionNumber === 'number'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function saveGameState(state: GameState): void {
+  try {
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or restricted environment errors.
+  }
+}
+
+function loadGameState(): GameState | null {
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GameState> | null;
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      !Array.isArray(parsed.survivors) ||
+      parsed.survivors.length === 0 ||
+      typeof parsed.editionNumber !== 'number'
+    ) {
+      return null;
+    }
+    return parsed as GameState;
+  } catch {
+    return null;
+  }
+}
 
 function buildFallbackSummary(state: GameState): IssueSummary {
   const survivorsSummary = state.survivors.map((s) => {
@@ -50,8 +106,7 @@ function buildFallbackSummary(state: GameState): IssueSummary {
   });
   const mvp =
     [...survivorsSummary].sort(
-      (a, b) =>
-        b.roleScore[b.topRole] - a.roleScore[a.topRole],
+      (a, b) => b.roleScore[b.topRole] - a.roleScore[a.topRole],
     )[0] ?? survivorsSummary[0];
 
   return {
@@ -86,9 +141,14 @@ function bootstrap(): void {
   root.appendChild(canvas);
 
   const sfx = new SfxEngine();
+  const music = new MusicEngine();
+  sfx.setVolume(0.75);
+  music.setVolume(0.45);
+
   const renderer = new ComicRenderer(canvas);
 
   let state: GameState = createInitialState('issue-zero-d1');
+  let screenMode: ScreenMode = 'menu';
   let prevPhase: PhaseType = state.phase;
   let lastSoundEventId = 0;
   const seenSoundEventIds = new Set<number>();
@@ -103,6 +163,46 @@ function bootstrap(): void {
   let mouseDown = false;
   let interactQueued = false;
   let coverRequestToken = 0;
+  let ambientTime = 0;
+
+  const unlockAudio = () => {
+    sfx.unlock();
+    music.unlock();
+  };
+
+  const syncMusicMode = () => {
+    if (screenMode === 'menu' || screenMode === 'creator' || screenMode === 'intro') {
+      music.setMode('menu');
+    } else if (state.phase === 'night') {
+      music.setMode('night');
+    } else {
+      music.setMode('day');
+    }
+  };
+
+  const syncVolumeControls = () => {
+    startMenu.setVolumes(music.getVolume(), sfx.getVolume());
+    pauseModal.setVolumes(music.getVolume(), sfx.getVolume());
+  };
+
+  const setMusicVolume = (volume: number) => {
+    unlockAudio();
+    music.setVolume(volume);
+    syncVolumeControls();
+  };
+
+  const setSfxVolume = (volume: number) => {
+    unlockAudio();
+    sfx.setVolume(volume);
+    syncVolumeControls();
+  };
+
+  const toggleMute = () => {
+    unlockAudio();
+    const nextMuted = !sfx.isMuted();
+    sfx.setMuted(nextMuted);
+    music.setMuted(nextMuted);
+  };
 
   const getPlayer = () =>
     state.survivors.find((s) => !s.isBot) ?? state.survivors[0];
@@ -112,8 +212,16 @@ function bootstrap(): void {
     return screenToWorld(mouseScreen, renderer.getCamera(), vp.width, vp.height, vp.zoom);
   };
 
+  const clearTransientInputs = () => {
+    keys.clear();
+    shiftHeld = false;
+    ctrlHeld = false;
+    mouseDown = false;
+    interactQueued = false;
+  };
+
   const queueAction = (action: GameAction) => {
-    sfx.unlock();
+    unlockAudio();
     pendingActions.push(action);
   };
 
@@ -131,7 +239,7 @@ function bootstrap(): void {
       .join('||') + `||${Math.floor(s.bankTotal)}||${s.phase}`;
 
   const applyImmediate = (action: GameAction): boolean => {
-    sfx.unlock();
+    unlockAudio();
     const before = state;
     const beforeSnap = snapshotForAction(before);
     state = applyAction(state, action);
@@ -140,6 +248,7 @@ function bootstrap(): void {
   };
 
   const triggerAbility = (ability: AbilityId) => {
+    if (screenMode !== 'playing') return;
     if (state.phase !== 'day' && state.phase !== 'night') return;
     const player = getPlayer();
     if (!player || !player.alive) return;
@@ -161,95 +270,16 @@ function bootstrap(): void {
     });
   };
 
-  const hud = new HudView({
-    onStartNight: () => {
-      sfx.unlock();
-      state.lastDirectorPlan = evaluateDirectorPlan(state);
-      sfx.playAlert();
-      queueAction({ type: 'startNight' });
-    },
-    onToggleMute: () => {
-      sfx.unlock();
-      sfx.setMuted(!sfx.isMuted());
-    },
-    onUseAbility: triggerAbility,
-    onOpenInventory: () => {
-      sfx.unlock();
-      invModal.toggle('inventory', state);
-    },
-    onOpenShop: () => {
-      sfx.unlock();
-      invModal.toggle('shop', state);
-    },
-  });
-
-  const invModal = new InventoryModal({
-    getUpgradeCost: (s, survivorId, target) => {
-      const survivor = s.survivors.find((sv) => sv.id === survivorId);
-      return survivor ? getUpgradeCost(survivor, target) : 0;
-    },
-    onEquipOrUse: (survivorId, itemUid) => {
-      if (applyImmediate({ type: 'equipOrUseItem', survivorId, itemUid })) {
-        sfx.playLootPickup();
-      }
-    },
-    onTransfer: (fromId, toId, itemUid) => {
-      if (applyImmediate({ type: 'transferItem', fromId, toId, itemUid })) {
-        sfx.playPageFlip();
-      }
-    },
-    onBuyUpgrade: (survivorId, target) => {
-      if (applyImmediate({ type: 'buyUpgrade', survivorId, target })) {
-        sfx.playLootPickup();
-      }
-    },
-  });
-
-  const coverModal = new ComicCoverModal({
-    onExtract: () => {
-      sfx.playPageFlip();
-      coverModal.hide();
-      applyImmediate({ type: 'chooseExtract' });
-    },
-    onNextPage: (multiplier) => {
-      sfx.playPageFlip();
-      coverModal.hide();
-      applyImmediate({ type: 'chooseNextPage', multiplier });
-    },
-    onRestart: () => {
-      sfx.playPageFlip();
-      coverModal.hide();
-      lastSoundEventId = 0;
-      seenSoundEventIds.clear();
-      crouchToggled = false;
-      pendingActions.length = 0;
-      applyImmediate({ type: 'restart' });
-    },
-  });
-
-  root.append(hud.element, invModal.element, coverModal.element);
-  app.replaceChildren(root);
-
-  const handleSoundEvents = (s: GameState) => {
-    const events = s.soundEvents;
-    if (!events || events.length === 0) return;
-    for (const ev of events) {
-      if (ev.id <= lastSoundEventId && seenSoundEventIds.has(ev.id)) continue;
-      if (seenSoundEventIds.has(ev.id)) continue;
-      if (ev.id > lastSoundEventId) lastSoundEventId = ev.id;
-      seenSoundEventIds.add(ev.id);
-      if (seenSoundEventIds.size > MAX_SEEN_SOUND_EVENTS) {
-        const oldest = seenSoundEventIds.values().next().value;
-        if (oldest !== undefined) seenSoundEventIds.delete(oldest);
-      }
-
-      sfx.playCue(ev.cue, ev.volume);
-      if (ev.cue === 'black_hole_cast') {
-        renderer.addShake(5);
-      } else if (ev.cue === 'weapon_m4a4') {
-        renderer.addShake(3);
-      }
-    }
+  const triggerUseConsumable = (itemUid?: string) => {
+    if (screenMode !== 'playing') return;
+    if (state.phase !== 'day' && state.phase !== 'night') return;
+    const player = getPlayer();
+    if (!player || !player.alive) return;
+    queueAction({
+      type: 'use_consumable',
+      survivorId: player.id,
+      ...(itemUid ? { itemUid } : {}),
+    });
   };
 
   const openCoverForCurrentPhase = () => {
@@ -274,10 +304,283 @@ function bootstrap(): void {
       });
   };
 
+  const setScreenMode = (next: ScreenMode) => {
+    screenMode = next;
+    clearTransientInputs();
+
+    const showHud = next === 'playing' || next === 'paused';
+    hud.element.classList.toggle('hidden', !showHud);
+
+    if (next === 'menu') {
+      startMenu.show(hasValidSave());
+      creatorModal.hide();
+      introModal.hide();
+      pauseModal.hide();
+      invModal.close();
+      coverModal.hide();
+    } else if (next === 'creator') {
+      startMenu.hide();
+      creatorModal.show();
+      introModal.hide();
+      pauseModal.hide();
+      invModal.close();
+      coverModal.hide();
+    } else if (next === 'intro') {
+      startMenu.hide();
+      creatorModal.hide();
+      introModal.show();
+      pauseModal.hide();
+      invModal.close();
+      coverModal.hide();
+    } else if (next === 'playing') {
+      startMenu.hide();
+      creatorModal.hide();
+      introModal.hide();
+      pauseModal.hide();
+    } else if (next === 'paused') {
+      startMenu.hide();
+      creatorModal.hide();
+      introModal.hide();
+      invModal.close();
+      pauseModal.show(music.getVolume(), sfx.getVolume());
+    }
+
+    syncMusicMode();
+  };
+
+  const hud = new HudView({
+    onStartNight: () => {
+      if (screenMode !== 'playing') return;
+      unlockAudio();
+      state.lastDirectorPlan = evaluateDirectorPlan(state);
+      sfx.playAlert();
+      queueAction({ type: 'startNight' });
+    },
+    onToggleMute: toggleMute,
+    onUseAbility: triggerAbility,
+    onOpenInventory: () => {
+      if (screenMode !== 'playing') return;
+      unlockAudio();
+      invModal.toggle('inventory', state);
+    },
+    onOpenShop: () => {
+      if (screenMode !== 'playing') return;
+      unlockAudio();
+      invModal.toggle('shop', state);
+    },
+    onUseConsumable: () => {
+      triggerUseConsumable();
+    },
+    onPause: () => {
+      if (screenMode === 'playing') {
+        setScreenMode('paused');
+      } else if (screenMode === 'paused') {
+        setScreenMode('playing');
+      }
+    },
+  });
+
+  const invModal = new InventoryModal({
+    getUpgradeCost: (s, survivorId, target) => {
+      const survivor = s.survivors.find((sv) => sv.id === survivorId);
+      return survivor ? getUpgradeCost(survivor, target) : 0;
+    },
+    onEquipOrUse: (survivorId, itemUid) => {
+      if (applyImmediate({ type: 'equipOrUseItem', survivorId, itemUid })) {
+        sfx.playLootPickup();
+      }
+    },
+    onTransfer: (fromId, toId, itemUid) => {
+      if (applyImmediate({ type: 'transferItem', fromId, toId, itemUid })) {
+        sfx.playPageFlip();
+      }
+    },
+    onBuyUpgrade: (survivorId, target) => {
+      if (applyImmediate({ type: 'buyUpgrade', survivorId, target })) {
+        sfx.playLootPickup();
+      }
+    },
+    recipes: CRAFTING_RECIPES,
+    onCraftRecipe: (recipeId: CraftingRecipeId) => {
+      const player = getPlayer();
+      if (!player) return;
+      if (applyImmediate({ type: 'craft_recipe', survivorId: player.id, recipeId })) {
+        sfx.playLootPickup();
+      }
+    },
+    onUseConsumable: (itemUid: string) => {
+      const player = getPlayer();
+      if (!player) return;
+      if (applyImmediate({ type: 'use_consumable', survivorId: player.id, itemUid })) {
+        sfx.playLootPickup();
+      }
+    },
+  });
+
+  const coverModal = new ComicCoverModal({
+    onExtract: () => {
+      sfx.playPageFlip();
+      coverModal.hide();
+      applyImmediate({ type: 'chooseExtract' });
+      saveGameState(state);
+    },
+    onNextPage: (multiplier) => {
+      sfx.playPageFlip();
+      coverModal.hide();
+      applyImmediate({ type: 'chooseNextPage', multiplier });
+      saveGameState(state);
+      syncMusicMode();
+    },
+    onRestart: () => {
+      sfx.playPageFlip();
+      coverModal.hide();
+      lastSoundEventId = 0;
+      seenSoundEventIds.clear();
+      crouchToggled = false;
+      pendingActions.length = 0;
+      applyImmediate({ type: 'restart' });
+      prevPhase = state.phase;
+      saveGameState(state);
+      setScreenMode('playing');
+    },
+  });
+
+  const startMenu = new StartMenuModal(
+    {
+      onNewCampaign: () => {
+        unlockAudio();
+        sfx.playPageFlip();
+        state = createInitialState('issue-zero-d1');
+        prevPhase = state.phase;
+        lastSoundEventId = 0;
+        seenSoundEventIds.clear();
+        crouchToggled = false;
+        pendingActions.length = 0;
+        setScreenMode('creator');
+      },
+      onContinueCampaign: () => {
+        unlockAudio();
+        const loaded = loadGameState();
+        if (!loaded) {
+          startMenu.setHasSave(false);
+          return;
+        }
+        sfx.playPageFlip();
+        state = loaded;
+        prevPhase = state.phase;
+        lastSoundEventId = 0;
+        seenSoundEventIds.clear();
+        crouchToggled = false;
+        pendingActions.length = 0;
+        setScreenMode('playing');
+        if (
+          state.phase === 'intermission' ||
+          state.phase === 'extracted' ||
+          state.phase === 'gameover'
+        ) {
+          openCoverForCurrentPhase();
+        }
+      },
+      onMusicVolumeChange: setMusicVolume,
+      onSfxVolumeChange: setSfxVolume,
+    },
+    {
+      hasSave: hasValidSave(),
+      musicVolume: music.getVolume(),
+      sfxVolume: sfx.getVolume(),
+    },
+  );
+
+  const creatorModal = new CharacterCreatorModal({
+    onBack: () => {
+      unlockAudio();
+      sfx.playPageFlip();
+      setScreenMode('menu');
+    },
+    onConfirm: (result) => {
+      unlockAudio();
+      sfx.playPageFlip();
+      applyImmediate({
+        type: 'customize_player',
+        name: result.name,
+        appearance: result.appearance,
+        background: result.background,
+      });
+      setScreenMode('intro');
+    },
+  });
+
+  const introModal = new IntroModal({
+    onFinish: () => {
+      unlockAudio();
+      sfx.playPageFlip();
+      prevPhase = state.phase;
+      saveGameState(state);
+      setScreenMode('playing');
+    },
+  });
+
+  const pauseModal = new PauseModal(
+    {
+      onResume: () => {
+        unlockAudio();
+        setScreenMode('playing');
+      },
+      onSaveAndQuitToMenu: () => {
+        unlockAudio();
+        saveGameState(state);
+        sfx.playPageFlip();
+        setScreenMode('menu');
+      },
+      onMusicVolumeChange: setMusicVolume,
+      onSfxVolumeChange: setSfxVolume,
+    },
+    {
+      musicVolume: music.getVolume(),
+      sfxVolume: sfx.getVolume(),
+    },
+  );
+
+  root.append(
+    hud.element,
+    invModal.element,
+    coverModal.element,
+    startMenu.element,
+    creatorModal.element,
+    introModal.element,
+    pauseModal.element,
+  );
+  app.replaceChildren(root);
+
+  // Start in Main Menu with HUD hidden and living neighborhood canvas behind it
+  setScreenMode('menu');
+
+  const handleSoundEvents = (s: GameState) => {
+    const events = s.soundEvents;
+    if (!events || events.length === 0) return;
+    for (const ev of events) {
+      if (ev.id <= lastSoundEventId && seenSoundEventIds.has(ev.id)) continue;
+      if (seenSoundEventIds.has(ev.id)) continue;
+      if (ev.id > lastSoundEventId) lastSoundEventId = ev.id;
+      seenSoundEventIds.add(ev.id);
+      if (seenSoundEventIds.size > MAX_SEEN_SOUND_EVENTS) {
+        const oldest = seenSoundEventIds.values().next().value;
+        if (oldest !== undefined) seenSoundEventIds.delete(oldest);
+      }
+
+      sfx.playCue(ev.cue, ev.volume);
+      if (ev.cue === 'black_hole_cast') {
+        renderer.addShake(5);
+      } else if (ev.cue === 'weapon_m4a4') {
+        renderer.addShake(3);
+      }
+    }
+  };
+
   // ===== Input Listeners =====
   window.addEventListener('resize', () => renderer.resize());
 
-  window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+  window.addEventListener('pointerdown', () => unlockAudio(), { once: true });
 
   canvas.addEventListener('mousemove', (e) => {
     const rect = canvas.getBoundingClientRect();
@@ -286,8 +589,10 @@ function bootstrap(): void {
 
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 0) {
-      sfx.unlock();
-      mouseDown = true;
+      unlockAudio();
+      if (screenMode === 'playing') {
+        mouseDown = true;
+      }
     }
   });
 
@@ -296,16 +601,48 @@ function bootstrap(): void {
   });
 
   window.addEventListener('blur', () => {
-    keys.clear();
-    shiftHeld = false;
-    ctrlHeld = false;
-    mouseDown = false;
+    clearTransientInputs();
   });
 
   window.addEventListener('keydown', (e) => {
-    sfx.unlock();
+    unlockAudio();
     const k = e.key.toLowerCase();
-    const isPlaying = state.phase === 'day' || state.phase === 'night';
+
+    if (k === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (screenMode !== 'creator') {
+        toggleMute();
+        return;
+      }
+    }
+
+    if (k === 'escape') {
+      if (screenMode === 'paused') {
+        setScreenMode('playing');
+        return;
+      }
+      if (screenMode === 'playing') {
+        if (invModal.open) {
+          invModal.close();
+          return;
+        }
+        if (
+          state.phase === 'intermission' ||
+          state.phase === 'extracted' ||
+          state.phase === 'gameover'
+        ) {
+          return;
+        }
+        setScreenMode('paused');
+        return;
+      }
+      return;
+    }
+
+    if (screenMode !== 'playing') {
+      return;
+    }
+
+    const isPlayingPhase = state.phase === 'day' || state.phase === 'night';
 
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.key === 'Shift') {
       shiftHeld = true;
@@ -332,16 +669,12 @@ function bootstrap(): void {
       e.preventDefault();
     }
     if (
-      isPlaying &&
+      isPlayingPhase &&
       !invModal.open &&
       e.ctrlKey &&
       (k === 'a' || k === 's' || k === 'd')
     ) {
       e.preventDefault();
-    }
-    if (k === 'escape') {
-      invModal.close();
-      return;
     }
     if (k === 'i' && !e.ctrlKey && !e.metaKey) {
       invModal.toggle('inventory', state);
@@ -351,16 +684,13 @@ function bootstrap(): void {
       invModal.toggle('shop', state);
       return;
     }
-    if (k === 'm' && !e.ctrlKey && !e.metaKey) {
-      sfx.setMuted(!sfx.isMuted());
-      return;
-    }
     if (k === 'c' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (invModal.open || !isPlaying) return;
+      if (invModal.open || !isPlayingPhase) return;
       crouchToggled = !crouchToggled;
       return;
     }
     if (
+      k === 'q' ||
       k === 'n' ||
       k === 'e' ||
       k === '1' ||
@@ -369,7 +699,11 @@ function bootstrap(): void {
       k === '4' ||
       e.code === 'Digit4'
     ) {
-      if (invModal.open || !isPlaying) return;
+      if (invModal.open || !isPlayingPhase) return;
+    }
+    if (k === 'q' && !e.repeat) {
+      triggerUseConsumable();
+      return;
     }
     if (k === 'n' && state.phase === 'day') {
       state.lastDirectorPlan = evaluateDirectorPlan(state);
@@ -412,83 +746,104 @@ function bootstrap(): void {
   const frame = (now: number) => {
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
     lastTime = now;
+    ambientTime += dt;
 
     const modalBlocking = invModal.open;
-    const isPlaying = state.phase === 'day' || state.phase === 'night';
-
-    let mx = 0;
-    let my = 0;
-    if (isPlaying && !modalBlocking) {
-      if (keys.has('w') || keys.has('arrowup')) {
-        mx -= 1;
-        my -= 1;
-      }
-      if (keys.has('s') || keys.has('arrowdown')) {
-        mx += 1;
-        my += 1;
-      }
-      if (keys.has('a') || keys.has('arrowleft')) {
-        mx -= 1;
-        my += 1;
-      }
-      if (keys.has('d') || keys.has('arrowright')) {
-        mx += 1;
-        my -= 1;
-      }
-    }
-
-    const mlen = Math.hypot(mx, my);
-    const move: Vec2 = mlen > 0 ? { x: mx / mlen, y: my / mlen } : { x: 0, y: 0 };
-
-    const actionsToSend = pendingActions.splice(0, pendingActions.length);
+    const simRunning = screenMode === 'playing';
+    const isPlayingPhase = state.phase === 'day' || state.phase === 'night';
     const aimWorld = getAimWorld();
-    const directorPlan =
-      state.phase === 'day' && state.phaseTimer <= dt + 0.05
-        ? evaluateDirectorPlan(state)
-        : undefined;
 
-    const crouchActive = isPlaying && !modalBlocking && (ctrlHeld || crouchToggled);
-    const stealthActive = isPlaying && !modalBlocking && shiftHeld && !crouchActive;
-
-    state = stepSimulation(
-      state,
-      {
-        move,
-        aimWorld,
-        primaryAttack: isPlaying && !modalBlocking && mouseDown,
-        interact: isPlaying && !modalBlocking && interactQueued,
-        stealth: stealthActive,
-        crouch: crouchActive,
-        actions: actionsToSend,
-      },
-      dt,
-      directorPlan,
-    );
-    interactQueued = false;
-
-    handleSoundEvents(state);
-
-    if (state.phase !== prevPhase) {
-      if (
-        state.phase === 'intermission' ||
-        state.phase === 'extracted' ||
-        state.phase === 'gameover'
-      ) {
-        invModal.close();
-        sfx.playPageFlip();
-        openCoverForCurrentPhase();
-      } else {
-        coverModal.hide();
-        if (state.phase === 'night') {
-          sfx.playAlert();
+    if (simRunning) {
+      let mx = 0;
+      let my = 0;
+      if (isPlayingPhase && !modalBlocking) {
+        if (keys.has('w') || keys.has('arrowup')) {
+          mx -= 1;
+          my -= 1;
+        }
+        if (keys.has('s') || keys.has('arrowdown')) {
+          mx += 1;
+          my += 1;
+        }
+        if (keys.has('a') || keys.has('arrowleft')) {
+          mx -= 1;
+          my += 1;
+        }
+        if (keys.has('d') || keys.has('arrowright')) {
+          mx += 1;
+          my -= 1;
         }
       }
-      prevPhase = state.phase;
+
+      const mlen = Math.hypot(mx, my);
+      const move: Vec2 = mlen > 0 ? { x: mx / mlen, y: my / mlen } : { x: 0, y: 0 };
+
+      const actionsToSend = pendingActions.splice(0, pendingActions.length);
+      const directorPlan =
+        state.phase === 'day' && state.phaseTimer <= dt + 0.05
+          ? evaluateDirectorPlan(state)
+          : undefined;
+
+      const crouchActive = isPlayingPhase && !modalBlocking && (ctrlHeld || crouchToggled);
+      const stealthActive = isPlayingPhase && !modalBlocking && shiftHeld && !crouchActive;
+
+      state = stepSimulation(
+        state,
+        {
+          move,
+          aimWorld,
+          primaryAttack: isPlayingPhase && !modalBlocking && mouseDown,
+          interact: isPlayingPhase && !modalBlocking && interactQueued,
+          stealth: stealthActive,
+          crouch: crouchActive,
+          actions: actionsToSend,
+        },
+        dt,
+        directorPlan,
+      );
+      interactQueued = false;
+
+      handleSoundEvents(state);
+
+      if (state.phase !== prevPhase) {
+        if (
+          state.phase === 'intermission' ||
+          state.phase === 'extracted' ||
+          state.phase === 'gameover'
+        ) {
+          invModal.close();
+          sfx.playPageFlip();
+          if (state.phase === 'extracted') {
+            saveGameState(state);
+          }
+          openCoverForCurrentPhase();
+        } else {
+          coverModal.hide();
+          if (state.phase === 'night') {
+            sfx.playAlert();
+          }
+        }
+        prevPhase = state.phase;
+        syncMusicMode();
+      }
     }
 
-    renderer.render(state, dt, {
+    const useCinematic =
+      screenMode === 'menu' || screenMode === 'creator' || screenMode === 'intro';
+    const cinematicCamera: Vec2 | undefined = useCinematic
+      ? {
+          x: state.map.basePos.x + Math.cos(ambientTime * 0.14) * 190,
+          y: state.map.basePos.y + Math.sin(ambientTime * 0.11) * 130,
+        }
+      : undefined;
+
+    const renderState: GameState =
+      screenMode === 'playing' ? state : { ...state, time: ambientTime };
+
+    renderer.render(renderState, dt, {
       aimWorld,
-      showAimReticle: isPlaying && !modalBlocking,
+      cinematicCamera,
+      showAimReticle: simRunning && isPlayingPhase && !modalBlocking,
       isPosInsideBuilding: (pos: Vec2, building: BuildingDef) => {
         const hit = isWorldPosInsideBuilding(state.map, pos) as unknown;
         if (!hit) return false;
@@ -506,8 +861,10 @@ function bootstrap(): void {
       },
     });
 
-    hud.update(state, sfx.isMuted());
-    if (invModal.open) {
+    if (screenMode === 'playing' || screenMode === 'paused') {
+      hud.update(state, sfx.isMuted());
+    }
+    if (screenMode === 'playing' && invModal.open) {
       invModal.refresh(state);
     }
 
