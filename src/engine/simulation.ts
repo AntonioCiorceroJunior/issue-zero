@@ -10,7 +10,7 @@ import {
   syncEmergentAbilities,
   transferItem,
 } from './items';
-import { createNeighborhoodMap } from './map';
+import { createNeighborhoodMap, worldToTile } from './map';
 import { computeBlackHolePull, resolveMapCollision } from './physics';
 import { createRng, hashSeed } from './rng';
 import { awardIntermissionMoney, buildIssueSummary } from './scoring';
@@ -22,7 +22,9 @@ import type {
   FloatingEventKind,
   GameAction,
   GameState,
+  MovementStance,
   PlayerInput,
+  SoundCueId,
   SurvivorState,
   Vec2,
   ZombieKind,
@@ -152,6 +154,23 @@ function cloneState(state: GameState): GameState {
   };
 }
 
+function emitSound(
+  state: GameState,
+  cue: SoundCueId,
+  pos: Vec2,
+  volume?: number,
+): void {
+  state.soundEvents.push({
+    id: state.nextEntityId++,
+    cue,
+    pos: { x: pos.x, y: pos.y },
+    volume,
+  });
+  if (state.soundEvents.length > 40) {
+    state.soundEvents.splice(0, state.soundEvents.length - 40);
+  }
+}
+
 function pushEvent(
   state: GameState,
   kind: FloatingEventKind,
@@ -270,6 +289,7 @@ function beginNight(state: GameState, directorPlan?: DirectorPlan | null): void 
   state.phaseTimer = 0;
   state.nightSpawnRemaining = Math.max(1, plan.waveSize);
   state.nightSpawnTimer = 0.25;
+  emitSound(state, 'alert', state.map.basePos, 0.9);
   pushEvent(state, 'system', plan.alertText || 'NOITE!', state.map.basePos, '#ff5252', 2.4, 1.25);
 }
 
@@ -294,6 +314,7 @@ function recordKill(state: GameState, survivorId: string, zombie: ZombieState, r
       (state.metrics.scoreEarnedThisIssue[survivorId] ?? 0) + zombie.scoreValue;
     s.money += 8 * state.riskMultiplier;
   }
+  emitSound(state, 'zombie_death', zombie.pos, 0.9);
   pushEvent(state, 'onomatopoeia', zombie.kind === 'brute' ? 'KABOOM!' : 'POW!', zombie.pos, '#ffeb3b', 0.9, 1.15);
 }
 
@@ -332,6 +353,7 @@ function handleUseAbility(
     });
     ab.cooldown = ab.maxCooldown;
     state.metrics.blackHoleCasts += 1;
+    emitSound(state, 'black_hole_cast', target, 0.9);
     pushEvent(state, 'onomatopoeia', 'VOOOOSH!', target, '#b388ff', 1.4, 1.3);
     return;
   }
@@ -339,6 +361,7 @@ function handleUseAbility(
   if (ability === 'magnetic_boots') {
     ab.active = true;
     ab.cooldown = ab.maxCooldown;
+    emitSound(state, 'boot_on', s.pos, 0.85);
     pushEvent(state, 'onomatopoeia', 'CLANK!', s.pos, '#80d8ff', 1.1, 1.2);
     return;
   }
@@ -360,6 +383,7 @@ function handleUseAbility(
       maxTtl: 5 + level * 0.5,
     });
     ab.cooldown = ab.maxCooldown;
+    emitSound(state, 'magic_heal_thorns', target, 0.85);
     pushEvent(state, 'onomatopoeia', 'SPROUT!', target, '#69f0ae', 1.2, 1.2);
     return;
   }
@@ -379,6 +403,7 @@ function handleUseAbility(
       cooldown: 0.2,
     });
     ab.cooldown = ab.maxCooldown;
+    emitSound(state, 'machine_on', s.pos, 0.85);
     pushEvent(state, 'system', 'TORRETA ATIVA!', s.pos, '#ffd54f', 1.3);
     return;
   }
@@ -397,6 +422,7 @@ function handleUseAbility(
       incomePerCycle: 18 + level * 12,
     });
     ab.cooldown = ab.maxCooldown;
+    emitSound(state, 'machine_on', s.pos, 0.85);
     pushEvent(state, 'system', 'EXTRATOR ATIVO!', s.pos, '#4caf50', 1.3);
   }
 }
@@ -406,10 +432,36 @@ function applyActionInPlace(state: GameState, action: GameAction): GameState {
     case 'useAbility':
       handleUseAbility(state, action.survivorId, action.ability, action.targetWorld);
       return state;
-    case 'transferItem':
-      return transferItem(state, action.fromId, action.toId, action.itemUid);
-    case 'equipOrUseItem':
-      return equipOrUseItem(state, action.survivorId, action.itemUid);
+    case 'transferItem': {
+      const to = state.survivors.find((sv) => sv.id === action.toId);
+      const from = state.survivors.find((sv) => sv.id === action.fromId);
+      const hadItem =
+        !!from &&
+        (from.inventory.some((it) => it.uid === action.itemUid) ||
+          (['weapon', 'cloak', 'ring', 'boots'] as const).some(
+            (slot) => from.equipped[slot]?.uid === action.itemUid,
+          ));
+      const res = transferItem(state, action.fromId, action.toId, action.itemUid);
+      if (hadItem && to) {
+        emitSound(res, 'loot_pickup', to.pos, 0.75);
+      }
+      return res;
+    }
+    case 'equipOrUseItem': {
+      const s = state.survivors.find((sv) => sv.id === action.survivorId);
+      const item = s?.inventory.find((it) => it.uid === action.itemUid);
+      const res = equipOrUseItem(state, action.survivorId, action.itemUid);
+      if (s && item) {
+        if (item.id === 'livro_fisica_1' || item.id === 'manual_engenharia_1') {
+          emitSound(res, 'book_study', s.pos, 0.85);
+        } else if (item.id === 'capa_mago' || item.id === 'anel_magia') {
+          emitSound(res, 'magic_cloak_equip', s.pos, 0.8);
+        } else if (item.category === 'ore' || item.category === 'material') {
+          emitSound(res, 'loot_pickup', s.pos, 0.75);
+        }
+      }
+      return res;
+    }
     case 'buyUpgrade':
       return buyUpgrade(state, action.survivorId, action.target);
     case 'startNight':
@@ -468,6 +520,7 @@ function applyActionInPlace(state: GameState, action: GameAction): GameState {
           state.metrics.scoreEarnedThisIssue[s.id] = 0;
         }
         state.metrics.friendlyPullIncidents = 0;
+        emitSound(state, 'page_flip', state.map.basePos, 0.85);
         pushEvent(
           state,
           'system',
@@ -507,7 +560,8 @@ function handleSurvivorAttack(state: GameState, s: SurvivorState, aimWorld: Vec2
 
   if (weapon?.id === 'm4a4') {
     const mastery = s.weaponMastery.m4a4 ?? 0;
-    const dmg = 16 + s.stats.strength * 2 + Math.min(24, mastery * 1.2);
+    const crouchBonus = s.stance === 'crouch' ? 1.15 : 1;
+    const dmg = (16 + s.stats.strength * 2 + Math.min(24, mastery * 1.2)) * crouchBonus;
     const speed = 460;
     state.projectiles.push({
       id: `proj_${state.nextEntityId++}`,
@@ -522,11 +576,13 @@ function handleSurvivorAttack(state: GameState, s: SurvivorState, aimWorld: Vec2
     });
     s.attackCooldown = Math.max(0.11, 0.24 - Math.min(0.1, mastery * 0.004));
     bumpMastery(s, 'm4a4', 0.25);
+    emitSound(state, 'weapon_m4a4', s.pos, 0.9);
     return;
   }
 
   // Melee (Espada Longa or basic punch)
   const isSword = weapon?.id === 'espada_longa';
+  emitSound(state, isSword ? 'weapon_espada_longa' : 'weapon_unarmed', s.pos, 0.85);
   const mastery = isSword ? (s.weaponMastery.espada_longa ?? 0) : 0;
   const range = isSword ? 68 : 44;
   const dmg = isSword
@@ -544,6 +600,7 @@ function handleSurvivorAttack(state: GameState, s: SurvivorState, aimWorld: Vec2
       z.hp -= dmg;
       hitAny = true;
       recordDamage(state, s.id, dmg, 'meleeDps');
+      emitSound(state, 'zombie_hit', z.pos, 0.75);
       pushEvent(state, 'damage', `-${Math.round(dmg)}`, z.pos, '#ff8a65', 0.7);
       if (z.hp <= 0) {
         recordKill(state, s.id, z, 'meleeDps');
@@ -571,6 +628,7 @@ function handleSurvivorInteract(state: GameState, s: SurvivorState): void {
       l.collected = true;
       s.inventory.push({ ...l.item });
       state.metrics.lootCollected += 1;
+      emitSound(state, 'loot_pickup', l.pos, 0.8);
       pushEvent(state, 'loot', `+ ${l.item.name}`, l.pos, '#ffd54f', 1.4);
       syncEmergentAbilities(s);
       return;
@@ -585,6 +643,7 @@ function handleSurvivorInteract(state: GameState, s: SurvivorState): void {
     if (dx * dx + dy * dy <= 58 * 58) {
       const power = 18 + s.stats.strength * 4;
       o.hp -= power;
+      emitSound(state, 'mine_hit', o.pos, 0.85);
       pushEvent(state, 'onomatopoeia', 'CLINK!', o.pos, '#cfd8dc', 0.6);
       if (o.hp <= 0) {
         o.hp = 0;
@@ -662,16 +721,62 @@ function spawnZombieFromPlan(state: GameState, plan: DirectorPlan): void {
 function applySurvivorInput(state: GameState, s: SurvivorState, input: PlayerInput, dt: number): void {
   if (!s.alive) return;
 
+  let speedMult = 1.0;
+  if (!s.isBot) {
+    const prevStance = s.stance;
+    let nextStance: MovementStance = 'normal';
+    if (input.crouch) {
+      nextStance = 'crouch';
+      speedMult = 0.5;
+      s.noiseRadius = 65;
+    } else if (input.stealth) {
+      nextStance = 'stealth';
+      speedMult = 0.62;
+      s.noiseRadius = 50;
+    } else {
+      nextStance = 'normal';
+      speedMult = 1.0;
+      s.noiseRadius = 200;
+    }
+    s.stance = nextStance;
+    if ((prevStance === 'crouch') !== (nextStance === 'crouch')) {
+      emitSound(state, 'crouch_toggle', s.pos, 0.5);
+    }
+  }
+
   const moveLen = Math.sqrt(input.move.x * input.move.x + input.move.y * input.move.y);
   const mx = moveLen > 1e-4 ? input.move.x / Math.max(1, moveLen) : 0;
   const my = moveLen > 1e-4 ? input.move.y / Math.max(1, moveLen) : 0;
 
-  s.vel = { x: mx * s.baseSpeed, y: my * s.baseSpeed };
+  const prevPos = s.pos;
+  s.vel = { x: mx * s.baseSpeed * speedMult, y: my * s.baseSpeed * speedMult };
   s.pos = resolveMapCollision(
     state.map,
     { x: s.pos.x + s.vel.x * dt, y: s.pos.y + s.vel.y * dt },
     SURVIVOR_RADIUS,
   );
+
+  if (!s.isBot) {
+    const movedDist = Math.hypot(s.pos.x - prevPos.x, s.pos.y - prevPos.y);
+    if (movedDist > 0) {
+      s.stepDistanceAcc += movedDist;
+      if (s.stepDistanceAcc >= 44) {
+        s.stepDistanceAcc -= 44;
+        if (s.stance !== 'stealth') {
+          const tileCoord = worldToTile(s.pos, state.map.tileSize);
+          const tile = state.map.tiles[tileCoord.y]?.[tileCoord.x];
+          const cue: SoundCueId =
+            tile === 'street' || tile === 'base'
+              ? 'step_street'
+              : tile === 'floor' || tile === 'door'
+                ? 'step_floor'
+                : 'step_grass';
+          const volume = s.stance === 'crouch' ? 0.32 : 0.85;
+          emitSound(state, cue, s.pos, volume);
+        }
+      }
+    }
+  }
 
   const adx = input.aimWorld.x - s.pos.x;
   const ady = input.aimWorld.y - s.pos.y;
@@ -730,6 +835,7 @@ export function stepSimulation(
       ab.cooldown = Math.max(0, ab.cooldown - clampedDt);
       if (key === 'magnetic_boots' && ab.active && ab.cooldown <= ab.maxCooldown - BOOTS_ACTIVE_DURATION) {
         ab.active = false;
+        emitSound(state, 'boot_off', s.pos, 0.75);
       }
     }
   }
@@ -801,6 +907,7 @@ export function stepSimulation(
 
     for (let zi = state.zombies.length - 1; zi >= 0; zi--) {
       if (state.zombies[zi].hp <= 0) {
+        emitSound(state, 'zombie_hit', state.zombies[zi].pos, 0.7);
         recordKill(state, bh.ownerId, state.zombies[zi], 'healCc');
         state.zombies.splice(zi, 1);
       }
@@ -870,6 +977,7 @@ export function stepSimulation(
         z.hp -= dmg;
         recordDamage(state, tz.ownerId, dmg, 'healCc');
         if (z.hp <= 0) {
+          emitSound(state, 'zombie_hit', z.pos, 0.65);
           recordKill(state, tz.ownerId, z, 'healCc');
           state.zombies.splice(zi, 1);
         }
@@ -882,7 +990,13 @@ export function stepSimulation(
   }
 
   // Turrets
-  for (const t of state.turrets) {
+  for (let i = state.turrets.length - 1; i >= 0; i--) {
+    const t = state.turrets[i];
+    if (t.hp <= 0) {
+      emitSound(state, 'machine_off', t.pos, 0.85);
+      state.turrets.splice(i, 1);
+      continue;
+    }
     t.cooldown -= clampedDt;
     if (t.cooldown > 0) continue;
     let target: ZombieState | null = null;
@@ -909,12 +1023,19 @@ export function stepSimulation(
         ttl: 1.0,
         color: '#ffb74d',
       });
+      emitSound(state, 'turret_shot', t.pos, 0.75);
       t.cooldown = 1 / t.fireRate;
     }
   }
 
   // Extractors generate passive money
-  for (const ex of state.extractors) {
+  for (let i = state.extractors.length - 1; i >= 0; i--) {
+    const ex = state.extractors[i];
+    if (ex.hp <= 0) {
+      emitSound(state, 'machine_off', ex.pos, 0.85);
+      state.extractors.splice(i, 1);
+      continue;
+    }
     ex.cycleTimer -= clampedDt;
     if (ex.cycleTimer <= 0) {
       ex.cycleTimer = 4;
@@ -958,6 +1079,7 @@ export function stepSimulation(
           if (owner && !p.fromTurret && owner.equipped.weapon?.id === 'm4a4') {
             bumpMastery(owner, 'm4a4', z.hp <= 0 ? 1 : 0.4);
           }
+          emitSound(state, 'zombie_hit', z.pos, 0.7);
           pushEvent(state, 'damage', `-${Math.round(p.damage)}`, z.pos, '#fff176', 0.6);
           if (z.hp <= 0) {
             recordKill(state, p.ownerId, z, 'rangedDps');
@@ -983,9 +1105,10 @@ export function stepSimulation(
     let bestDistSq = Infinity;
     for (const s of state.survivors) {
       if (!s.alive) continue;
-      const d = (s.pos.x - z.pos.x) ** 2 + (s.pos.y - z.pos.y) ** 2;
-      if (d < bestDistSq) {
-        bestDistSq = d;
+      const dSq = (s.pos.x - z.pos.x) ** 2 + (s.pos.y - z.pos.y) ** 2;
+      const maxDetect = Math.max(s.noiseRadius, 110);
+      if (dSq <= maxDetect * maxDetect && dSq < bestDistSq) {
+        bestDistSq = dSq;
         targetSurvivor = s;
       }
     }
@@ -1019,11 +1142,14 @@ export function stepSimulation(
           ttl: 1.5,
           color: '#76ff03',
         });
+        emitSound(state, 'zombie_spit', z.pos, 0.8);
       } else if (attackBase) {
         state.baseHp = Math.max(0, state.baseHp - z.damage);
+        emitSound(state, 'zombie_attack', z.pos, 0.8);
       } else if (targetSurvivor) {
         targetSurvivor.hp -= z.damage;
         targetSurvivor.roleScore.frontline += z.damage * 0.5;
+        emitSound(state, 'zombie_attack', z.pos, 0.8);
         if (targetSurvivor.hp <= 0) {
           targetSurvivor.hp = 0;
           targetSurvivor.alive = false;
@@ -1047,6 +1173,7 @@ export function stepSimulation(
     const moneyEarned = awardIntermissionMoney(state);
     state.lastIssueSummary = buildIssueSummary(state, false, moneyEarned);
     state.phase = 'intermission';
+    emitSound(state, 'page_flip', state.map.basePos, 0.85);
     pushEvent(
       state,
       'system',

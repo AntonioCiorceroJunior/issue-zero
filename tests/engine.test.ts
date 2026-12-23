@@ -407,3 +407,253 @@ describe('regression tests (BUG-03, BUG-04, BUG-10, BUG-12)', () => {
     expect(state.lastIssueSummary?.mvpId).toBe('player');
   });
 });
+
+describe('stealth, crouch stances, noise aggro & sound events', () => {
+  it('applies speed multipliers, noiseRadius, and emits crouch_toggle on entering/exiting crouch', () => {
+    let state = createInitialState('stance-test', 1);
+    const moveRight: PlayerInput = {
+      move: { x: 1, y: 0 },
+      aimWorld: { x: 9999, y: 500 },
+      primaryAttack: false,
+      interact: false,
+      actions: [],
+    };
+
+    const normalState = stepSimulation(state, moveRight, 0.05);
+    const normalPlayer = normalState.survivors[0];
+    expect(normalPlayer.stance).toBe('normal');
+    expect(normalPlayer.noiseRadius).toBe(200);
+    expect(normalPlayer.vel.x).toBeCloseTo(normalPlayer.baseSpeed);
+
+    const stealthState = stepSimulation(state, { ...moveRight, stealth: true }, 0.05);
+    const stealthPlayer = stealthState.survivors[0];
+    expect(stealthPlayer.stance).toBe('stealth');
+    expect(stealthPlayer.noiseRadius).toBe(50);
+    expect(stealthPlayer.vel.x).toBeCloseTo(stealthPlayer.baseSpeed * 0.62);
+    expect(stealthState.soundEvents.some((e) => e.cue === 'crouch_toggle')).toBe(false);
+
+    const crouchState = stepSimulation(state, { ...moveRight, crouch: true }, 0.05);
+    const crouchPlayer = crouchState.survivors[0];
+    expect(crouchPlayer.stance).toBe('crouch');
+    expect(crouchPlayer.noiseRadius).toBe(65);
+    expect(crouchPlayer.vel.x).toBeCloseTo(crouchPlayer.baseSpeed * 0.5);
+    expect(crouchState.soundEvents.some((e) => e.cue === 'crouch_toggle' && e.volume === 0.5)).toBe(true);
+
+    // Toggle back out of crouch
+    const standState = stepSimulation(crouchState, moveRight, 0.05);
+    const toggleCount = standState.soundEvents.filter((e) => e.cue === 'crouch_toggle').length;
+    expect(toggleCount).toBe(2);
+  });
+
+  it('zombie aggro respects noiseRadius (ignores stealthy survivor at dist=150, chases normal survivor at dist=150)', () => {
+    const setup = () => {
+      const s = createInitialState('aggro-test', 1);
+      // Place player far from base on the right, kill ally so only player matters
+      s.survivors[1].alive = false;
+      s.survivors[0].pos = { x: s.map.basePos.x + 400, y: s.map.basePos.y };
+      const player = s.survivors[0];
+      // Place zombie 150px to the left of player (250px from base)
+      s.zombies.push({
+        id: 'z_aggro',
+        kind: 'walker',
+        pos: { x: player.pos.x - 150, y: player.pos.y },
+        vel: { x: 0, y: 0 },
+        hp: 100,
+        maxHp: 100,
+        speed: 60,
+        damage: 10,
+        radius: 13,
+        slowTimer: 0,
+        attackCooldown: 10,
+        xpValue: 10,
+        scoreValue: 15,
+        color: '#6b8e4e',
+      });
+      return s;
+    };
+
+    // Stealthy survivor (noiseRadius = 50, dist = 150 > 110) -> zombie moves toward base (left, -x)
+    const stealthStart = setup();
+    const zStealthBefore = stealthStart.zombies[0].pos.x;
+    const stealthAfter = stepSimulation(stealthStart, { ...IDLE_INPUT, stealth: true }, 0.1);
+    expect(stealthAfter.zombies[0].pos.x).toBeLessThan(zStealthBefore);
+
+    // Normal loud survivor (noiseRadius = 200, dist = 150 <= 200) -> zombie chases player (right, +x)
+    const normalStart = setup();
+    const zNormalBefore = normalStart.zombies[0].pos.x;
+    const normalAfter = stepSimulation(normalStart, IDLE_INPUT, 0.1);
+    expect(normalAfter.zombies[0].pos.x).toBeGreaterThan(zNormalBefore);
+  });
+
+  it('emits footsteps by tile surface and stays silent in stealth', () => {
+    let state = createInitialState('footstep-test', 1);
+    const ts = state.map.tileSize;
+    const findTilePos = (target: string) => {
+      for (let y = 1; y < state.map.height - 1; y++) {
+        for (let x = 1; x < state.map.width - 1; x++) {
+          if (state.map.tiles[y][x] === target) {
+            return tileToWorld({ x, y }, ts);
+          }
+        }
+      }
+      throw new Error(`No tile found for ${target}`);
+    };
+
+    const moveRight: PlayerInput = {
+      move: { x: 1, y: 0 },
+      aimWorld: { x: 9999, y: 0 },
+      primaryAttack: false,
+      interact: false,
+      actions: [],
+    };
+
+    // Street -> step_street
+    state.survivors[0].pos = findTilePos('street');
+    state.survivors[0].stepDistanceAcc = 43.5;
+    state = stepSimulation(state, moveRight, 0.05);
+    expect(state.soundEvents.at(-1)?.cue).toBe('step_street');
+    expect(state.soundEvents.at(-1)?.volume).toBe(0.85);
+
+    // Grass -> step_grass
+    state.soundEvents = [];
+    state.survivors[0].pos = findTilePos('grass');
+    state.survivors[0].stepDistanceAcc = 43.5;
+    state = stepSimulation(state, moveRight, 0.05);
+    expect(state.soundEvents.at(-1)?.cue).toBe('step_grass');
+
+    // Floor -> step_floor
+    state.soundEvents = [];
+    state.survivors[0].pos = findTilePos('floor');
+    state.survivors[0].stepDistanceAcc = 43.5;
+    state = stepSimulation(state, moveRight, 0.05);
+    expect(state.soundEvents.at(-1)?.cue).toBe('step_floor');
+
+    // Crouch emits quieter footstep (0.32)
+    state.soundEvents = [];
+    state.survivors[0].pos = findTilePos('street');
+    state.survivors[0].stance = 'crouch';
+    state.survivors[0].stepDistanceAcc = 43.5;
+    state = stepSimulation(state, { ...moveRight, crouch: true }, 0.05);
+    expect(state.soundEvents.at(-1)?.cue).toBe('step_street');
+    expect(state.soundEvents.at(-1)?.volume).toBe(0.32);
+
+    // Stealth emits NO footstep
+    state.soundEvents = [];
+    state.survivors[0].pos = findTilePos('street');
+    state.survivors[0].stepDistanceAcc = 43.5;
+    state = stepSimulation(state, { ...moveRight, stealth: true }, 0.05);
+    expect(state.soundEvents.filter((e) => e.cue.startsWith('step_'))).toHaveLength(0);
+  });
+
+  it('emits distinct weapon cues and applies 1.15x crouch bonus to m4a4', () => {
+    let state = createInitialState('weapon-cue-test', 1);
+    const attack: PlayerInput = {
+      move: { x: 0, y: 0 },
+      aimWorld: { x: 999, y: 999 },
+      primaryAttack: true,
+      interact: false,
+      actions: [],
+    };
+
+    // Unarmed
+    state = stepSimulation(state, attack, 0.016);
+    expect(state.soundEvents.some((e) => e.cue === 'weapon_unarmed')).toBe(true);
+
+    // Sword
+    state.soundEvents = [];
+    state.survivors[0].equipped.weapon = createItem('espada_longa', 'w_sw');
+    state.survivors[0].attackCooldown = 0;
+    state = stepSimulation(state, attack, 0.016);
+    expect(state.soundEvents.some((e) => e.cue === 'weapon_espada_longa')).toBe(true);
+
+    // M4A4 normal vs crouched damage
+    state.soundEvents = [];
+    state.survivors[0].equipped.weapon = createItem('m4a4', 'w_m4');
+    state.survivors[0].attackCooldown = 0;
+    state = stepSimulation(state, attack, 0.016);
+    expect(state.soundEvents.some((e) => e.cue === 'weapon_m4a4')).toBe(true);
+    const normalDmg = state.projectiles.at(-1)!.damage;
+
+    state.survivors[0].attackCooldown = 0;
+    state.survivors[0].weaponMastery.m4a4 = 0;
+    state = stepSimulation(state, { ...attack, crouch: true }, 0.016);
+    const crouchDmg = state.projectiles.at(-1)!.damage;
+    expect(crouchDmg).toBeCloseTo(normalDmg * 1.15, 2);
+  });
+
+  it('emits machine cues (machine_on, turret_shot, machine_off)', () => {
+    let state = createInitialState('machine-cue-test', 1);
+    state.survivors[0].abilities.deploy_turret.unlocked = true;
+    state.survivors[0].abilities.deploy_turret.level = 1;
+
+    state = applyAction(state, {
+      type: 'useAbility',
+      survivorId: 'player',
+      ability: 'deploy_turret',
+    });
+    expect(state.soundEvents.some((e) => e.cue === 'machine_on')).toBe(true);
+    expect(state.turrets).toHaveLength(1);
+
+    // Place a zombie inside turret range so turret fires
+    const tPos = state.turrets[0].pos;
+    state.turrets[0].cooldown = 0;
+    state.zombies.push({
+      id: 'z_tur',
+      kind: 'walker',
+      pos: { x: tPos.x + 60, y: tPos.y },
+      vel: { x: 0, y: 0 },
+      hp: 100,
+      maxHp: 100,
+      speed: 0,
+      damage: 0,
+      radius: 13,
+      slowTimer: 0,
+      attackCooldown: 10,
+      xpValue: 10,
+      scoreValue: 15,
+      color: '#6b8e4e',
+    });
+    state = stepSimulation(state, IDLE_INPUT, 0.016);
+    expect(state.soundEvents.some((e) => e.cue === 'turret_shot')).toBe(true);
+
+    // Destroy turret -> machine_off
+    state.turrets[0].hp = 0;
+    state = stepSimulation(state, IDLE_INPUT, 0.016);
+    expect(state.soundEvents.some((e) => e.cue === 'machine_off')).toBe(true);
+    expect(state.turrets).toHaveLength(0);
+  });
+
+  it('emits magic, book, and power cues (book_study, magic_cloak_equip, black_hole_cast, boot_on, boot_off, magic_heal_thorns)', () => {
+    let state = createInitialState('magic-cue-test', 1);
+    const p = state.survivors[0];
+    p.inventory.push(
+      createItem('livro_fisica_1', 'uid_b1'),
+      createItem('manual_engenharia_1', 'uid_b2'),
+      createItem('capa_mago', 'uid_c1'),
+      createItem('anel_magia', 'uid_r1'),
+    );
+
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_b1' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_b2' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_c1' });
+    state = applyAction(state, { type: 'equipOrUseItem', survivorId: 'player', itemUid: 'uid_r1' });
+
+    expect(state.soundEvents.filter((e) => e.cue === 'book_study')).toHaveLength(2);
+    expect(state.soundEvents.filter((e) => e.cue === 'magic_cloak_equip')).toHaveLength(2);
+
+    state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'black_hole' });
+    expect(state.soundEvents.some((e) => e.cue === 'black_hole_cast')).toBe(true);
+
+    state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'druid_heal_thorns' });
+    expect(state.soundEvents.some((e) => e.cue === 'magic_heal_thorns')).toBe(true);
+
+    state = applyAction(state, { type: 'useAbility', survivorId: 'player', ability: 'magnetic_boots' });
+    expect(state.soundEvents.some((e) => e.cue === 'boot_on')).toBe(true);
+
+    // Advance cooldown past BOOTS_ACTIVE_DURATION (6s) to trigger boot_off
+    const boots = state.survivors[0].abilities.magnetic_boots;
+    boots.cooldown = boots.maxCooldown - 5.99;
+    state = stepSimulation(state, IDLE_INPUT, 0.05);
+    expect(state.soundEvents.some((e) => e.cue === 'boot_off')).toBe(true);
+  });
+});
